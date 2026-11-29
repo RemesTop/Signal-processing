@@ -15,10 +15,9 @@ import csv
 import math
 from pathlib import Path
 
-
+# Constants for suction detection
 DEFAULT_MAX_GAP = 10.0
 DEFAULT_TOP_N = 3
-
 
 #  Suction data class
 # All "top" mean etc are based on DEFAULT_TOP_N highest peaks, not all peaks in the suction.
@@ -90,6 +89,7 @@ class Suction:
     def height_variance(self) -> float:
         """Population variance of the peak heights (0 for a single peak)."""
         return float(np.var(self.values))
+
 
     def to_dict(self) -> dict:
         """Basic information about this suction as plain Python types."""
@@ -224,6 +224,7 @@ class SuctionDetector:
             labels[s.indices] = s.number
         return labels
 
+    
     def get_peak_info(self, peak_index: int | None = None) -> list[dict] | dict:
         """For each peak, which suction it belongs to, plus some information about that suction.
 
@@ -239,6 +240,7 @@ class SuctionDetector:
         rows: list[dict | None] = [None] * self.n_peaks_total
         for s in self.suctions:
             largest = s.largest_peak_index
+           
             for pos, idx in enumerate(s.indices):
                 rows[idx] = {
                     "peak_index": int(idx),
