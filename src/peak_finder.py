@@ -9,6 +9,7 @@ import sys
 import numpy as np
 from scipy import ndimage
 from scipy.signal import find_peaks, peak_widths, butter, sosfiltfilt, decimate, savgol_filter, medfilt
+from scipy.signal._peak_finding import _unpack_condition_args, _select_by_property
 try:
     import pybaselines
 except ImportError:
@@ -190,7 +191,7 @@ FIND_PEAKS_PARAMETERS = (
     AnalysisParameter("wlen", None, "Peak wlen",
                       "Window length for prominences. Low value speeds up calculation."),
     AnalysisParameter("rel_height", 0.5, "Peak rel. height",
-                      "Relative height of a peak where the width is calculated (0-1)."),
+                      "Relative height of a peak where the width is calculated (0-1, zero is top, one is bottom)."),
     AnalysisParameter("plateau_size", None, "Peak plateau size", "Size of the flat top of peaks."),
 )
 """All adjustable parameters of `scipy.signal.find_peaks` for GUI editing."""
@@ -214,7 +215,8 @@ def scipy_find_peaks(out: AnalysisResult,
                      x: np.ndarray,
                      channel: int,
                      label: str,
-                     peak_options: dict):
+                     peak_options: dict,
+                     width_height_ratio: tuple | float | None = None):
     """Convenience function for calling `scipy.signal.find_peaks`
     and adding the result to the AnalysisResult.
     """
@@ -222,6 +224,19 @@ def scipy_find_peaks(out: AnalysisResult,
     peak_options = {key: name for key, name in peak_options.items() if key in
                     (param.name for param in FIND_PEAKS_PARAMETERS)}
     idx, properties = find_peaks(x, **peak_options)
+    
+    # Width/height ratio
+    if (width_height_ratio is not None
+        and "widths" in properties and "peak_heights" in properties):
+        # This code is adapted from the scipy.signal.find_peaks function
+        width_height = properties["widths"] / properties["peak_heights"]
+        whmin, whmax = _unpack_condition_args(width_height_ratio, x, idx)
+        keep = _select_by_property(width_height, whmin, whmax)
+        idx = idx[keep]
+        properties["width/height ratio"] = width_height
+        properties = {key: array[keep] for key, array in properties.items()}
+        
+    
     out.peaks(time[idx], x[idx], channel, label, properties)
 
 
@@ -286,6 +301,93 @@ def raw_signal_with_peaks(s: Slice, out: AnalysisResult,
         
         # Find peaks
         scipy_find_peaks(out, s.time, x, ch, "Raw", peak_options)
+
+
+@analysis_function(
+    "Processed",
+    (
+        # Find peaks parameters are at the top for this one so they're easily accessible
+        *_find_peaks_parameters(
+            height=70
+        ),
+        AnalysisParameter("width_height_ratio", (None, 2), "Width/height ratio"),
+        AnalysisParameter("decimation_factor", 10, "Decimation factor"),
+        AnalysisParameter("additional_filter", False, "Use a Savitzky-Golay filter after decimation?"),
+        AnalysisParameter("window_length", 21, "Window length", "For the Savitzky-Golay filter."),
+        AnalysisParameter("polyorder", 3, "Polyorder", "For the Savitzky-Golay filter."),
+        AnalysisParameter("block_size", 10, "Block size",
+                          "Size of the blocks whose medians are used for baseline correction, in samples."),
+        AnalysisParameter("baseline_window", 600, "Window size",
+                          "If None: (3 * 2000) // decimation_factor"
+                          "\nSize of the morphological opening in baseline correction, in samples."),
+        AnalysisParameter("bias", None, "Bias",
+                          "Constant bias to subtract from the signal.\nIf None, estimated as the median residual.")
+    ),
+)
+def full_processing(s: Slice, out: AnalysisResult,
+                    decimation_factor: int = 10,
+                    additional_filter: bool = False,
+                    window_length: int = 21,
+                    polyorder: int = 3,
+                    block_size: int = 10,
+                    baseline_window: int = 600,
+                    bias: float | None = None,
+                    width_height_ratio: tuple | float | None = (None, 2),
+                    **peak_options):
+    """Main signal analysis function for processing the signal
+    and finding peaks. Combines decimation, smoothing, baseline
+    correction and peak finding.
+
+    **Line:**<br>
+    Butterworth low-pass filter, downsampling, optional Savitzky-
+    Golay filter for smoothing, morphological baseline correction.
+
+    **Peaks:**<br>
+    `scipy.signal.find_peaks` with an additional width-to-height ratio
+    criterion. Distance defaults to `(0.005 * s.sample_rate) / decimation_factor`
+    if `None`.
+    """
+    peak_options.setdefault("distance", max(1, int(0.005 * s.sample_rate) / decimation_factor))
+    peak_options.setdefault("height", 70)
+        
+    # Filter and detect peaks only for requested channel(s) to optimize performance
+    for ch in s.channel_indices:
+        x = s.data[:, ch]
+        
+        # Low-pass filter for downsampling
+        x = butterworth_lowpass_filter(
+            x,
+            decimation_factor=decimation_factor,
+            fs=s.sample_rate
+        )
+        
+        # Decimation/downsampling
+        time = s.time[::decimation_factor]
+        x = downsample(x, decimation_factor)
+        
+        # Additional low-pass filter
+        if (additional_filter):
+            x = savgol_filter(
+                x,
+                window_length=window_length,
+                polyorder=polyorder
+            )
+        
+        # Baseline correction
+        # Subtract the morphological opening baseline
+        x = remove_baseline_morphological(
+            x,
+            block_size=block_size,
+            baseline_window=baseline_window,
+            bias=bias
+        )
+        
+        # Create line
+        out.line(time, x, ch, "Processed signal")
+        
+        # Find peaks
+        scipy_find_peaks(out, time, x, ch, "Processed signal", peak_options,
+                         width_height_ratio=width_height_ratio)
 
 
 @analysis_function(
