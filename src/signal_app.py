@@ -6,7 +6,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
-    QComboBox, QPushButton, QToolButton, QFileDialog, QMenuBar, QMessageBox
+    QComboBox, QPushButton, QToolButton, QFileDialog, QMenuBar, QMessageBox,
+    QMenu, QInputDialog
 )
 from PySide6.QtCore import Qt, QSettings, QThreadPool, QTimer, Signal
 import numpy as np
@@ -14,7 +15,8 @@ import pyqtgraph as pg
 from signal_reader import SignalReader, convert_csv_files
 from worker import Worker
 from visualize_data import (
-    PeakKey, TimeAxisItem, plot_signal, set_plot_downsampling, update_peak_legend_labels
+    PeakKey, TimeAxisItem, plot_signal, set_peakset_colors, set_plot_downsampling,
+    update_peak_legend_labels, update_peakset_colors,
 )
 from signal_classes import AnalysisResult, Line, PeakSet, Slice
 from functions_parameters_dialog import FunctionsParametersDialog
@@ -40,6 +42,13 @@ class SignalApp(QWidget):
     
     def __init__(self):
         super().__init__()
+        # Initialize stylesheet
+        try:
+            stylesheet_path = Path(__file__).resolve().with_name("style.qss")
+            self.setStyleSheet(stylesheet_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            print(f"Stylesheet file {stylesheet_path} not found")
+            
         self.setWindowTitle("Signal app")
         self.resize(1200, 700)
 
@@ -54,6 +63,7 @@ class SignalApp(QWidget):
         # General slicing and display options
         self.visible_slice_seconds = self.DEFAULT_VISIBLE_SLICE_SECONDS
         self.remove_invisible_points = True
+        self._jump_after_run = False
         # Dialog for editing the parameters
         self.parameters_dialog = FunctionsParametersDialog(
             tuple(ANALYSIS_FUNCTIONS.values()),
@@ -78,6 +88,15 @@ class SignalApp(QWidget):
         self.action_param_window.setCheckable(True)
         self.action_param_window.setChecked(False)
         self.action_param_window.toggled.connect(self.parameters_dialog.setVisible)
+        view_menu.addSeparator()
+        options_section = view_menu.addAction("Options")
+        options_section.setDisabled(True)
+        self.action_auto_y_range = view_menu.addAction("Auto Y range on zoom")
+        self.action_auto_y_range.setCheckable(True)
+        self.action_auto_y_range.toggled.connect(self._on_plot_auto_y_range_toggled)
+        self.action_multi_color_peaksets = view_menu.addAction("Use multiple colors for peak sets")
+        self.action_multi_color_peaksets.setCheckable(True)
+        self.action_multi_color_peaksets.toggled.connect(self._on_multi_color_peaksets_toggled)
         
 
         # 1. Text input for file path and browse button
@@ -93,8 +112,16 @@ class SignalApp(QWidget):
         self.channel_combo.currentIndexChanged.connect(self.on_channel_changed)
 
         # 3. Visualize Data button (When the button is pressed)
-        self.btn = QPushButton("Run")
+        self.btn = QToolButton()
+        self.btn.setObjectName("runButton")
+        self.btn.setText("Run")
+        self.btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.btn.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
         self.btn.clicked.connect(self.visualize)
+        self.run_menu = QMenu(self.btn)
+        self.run_from_time_action = self.run_menu.addAction("Run at time...")
+        self.run_from_time_action.triggered.connect(self.run_at_time)
+        self.btn.setMenu(self.run_menu)
 
         # 4. Graph jump navigation controls (hidden until a graph is displayed)
         self.jump_controls = QWidget()
@@ -137,6 +164,8 @@ class SignalApp(QWidget):
         self.plot_widget.setLabel("left", "Reading")
         self.plot_widget.setTitle(" ")
         view_box: pg.ViewBox = self.plot_widget.getViewBox()
+        # Set grid opacity
+        self.plot_widget.getPlotItem().showGrid(x=True, y=True, alpha=0.3)
         # State for slice-based loading and whole-file peak counting on large files
         self.loaded_range: tuple[float, float] | None = None
         self._analysis_request_id = 0
@@ -332,6 +361,22 @@ class SignalApp(QWidget):
         else:
             self.channel_combo.setCurrentText("Both channels")
 
+        saved_auto_y_range = self.settings.value("auto_y_range", False)
+        if isinstance(saved_auto_y_range, bool):
+            auto_y_range = saved_auto_y_range
+        else:
+            auto_y_range = str(saved_auto_y_range).strip().lower() in ("true", "1", "yes")
+        self.action_auto_y_range.setChecked(auto_y_range)
+        
+        saved_multi_color_peaksets = self.settings.value("multi_color_peak_sets", False)
+        if isinstance(saved_multi_color_peaksets, bool):
+            multi_color_peaksets = saved_multi_color_peaksets
+        else:
+            multi_color_peaksets = (
+                str(saved_multi_color_peaksets).strip().lower() not in ("false", "0", "no", "")
+            )
+        self.action_multi_color_peaksets.setChecked(multi_color_peaksets)
+
         # Selected analysis functions and their parameters
         saved_analyses = self.settings.value("analysis_functions", "")
         analyses = ()
@@ -414,6 +459,8 @@ class SignalApp(QWidget):
         """
         self.settings.setValue("file_path", self.file_input.text())
         self.settings.setValue("channel_selection", self.channel_combo.currentText())
+        self.settings.setValue("auto_y_range", self.action_auto_y_range.isChecked())
+        self.settings.setValue("multi_color_peak_sets", self.action_multi_color_peaksets.isChecked())
         self.settings.sync()
 
     def save_analysis_functions_and_parameters(self, evaluate: bool = True):
@@ -465,6 +512,24 @@ class SignalApp(QWidget):
         )
         if file_path:
             self.file_input.setText(file_path)
+
+    def run_at_time(self):
+        """Run the selected file, then jump to a time entered in a dialog."""
+        time_text, accepted = QInputDialog.getText(
+            self,
+            "Run at time",
+            "Go to time (m:ss, h:mm:ss, or seconds):",
+            QLineEdit.EchoMode.Normal,
+            self.jump_input.text() or "0:00",
+        )
+        if not accepted:
+            return
+
+        self.jump_input.setText(time_text)
+        if self.file_input.text().strip():
+            self._analysis_request_id += 1
+            self.visualize()
+            self._jump_after_run = True
 
     def visualize(self):
         """Read, convert and plot the selected file and save the settings."""
@@ -780,6 +845,7 @@ class SignalApp(QWidget):
             reset_y_range=reset_y_range,
             remove_invisible_points=self.remove_invisible_points,
             fit_x_range=fit_x_range,
+            auto_y_range=self.action_auto_y_range.isChecked(),
             peak_totals=self._displayed_peak_totals(),
             loading_peak_keys=self._current_loading_peak_keys(result.peak_sets),
         )
@@ -791,9 +857,13 @@ class SignalApp(QWidget):
         # Re-check in case the user panned further while the worker was running
         view_box = self.plot_widget.getViewBox()
         self._on_x_range_changed(view_box, view_box.viewRange()[0])
+        if reset_x_range and self._jump_after_run:
+            self._jump_after_run = False
+            self._on_jump_entered()
 
     def _on_analysis_error(self, err):
         """Show an error message for an error in signal analysis."""
+        self._jump_after_run = False
         self._analysis_running = False
         self.plot_widget.setTitle("Peaks: unavailable.")
         QMessageBox.critical(self, "Error in signal analysis", f"{err[0].__name__}: {err[1]}")
@@ -902,6 +972,26 @@ class SignalApp(QWidget):
         """Re-enable batch conversion menu item after the worker is finished."""
         self.action_convert_files.setEnabled(True)
         self.batch_conversion_worker = None
+        
+    
+    def _on_plot_auto_y_range_toggled(self, enabled: bool):
+        """Toggle automatic y range fit for the plot and save it."""
+        view_box = self.plot_widget.getPlotItem().getViewBox()
+        view_box.setAutoVisible(y=enabled)
+        if enabled:
+            view_box.enableAutoRange(axis=pg.ViewBox.YAxis)
+        else:
+            view_box.disableAutoRange(axis=pg.ViewBox.YAxis)
+        self.settings.setValue("auto_y_range", enabled)
+        self.settings.sync()
+    
+    def _on_multi_color_peaksets_toggled(self, enabled: bool):
+        """Switch the peak marker palette and persist the choice."""
+        set_peakset_colors(enabled)
+        update_peakset_colors(self.plot_widget)
+        self.settings.setValue("multi_color_peak_sets", enabled)
+        self.settings.sync()
+            
 
 def main():
     app = QApplication(sys.argv)
