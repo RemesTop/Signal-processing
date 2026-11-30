@@ -135,7 +135,7 @@ class FunctionsParametersDialog(QDialog):
         self.btn_toggle_funcs.setChecked(True)
         self.btn_toggle_funcs.setArrowType(Qt.RightArrow)
         self.btn_toggle_funcs.setAutoRaise(True)
-        self.btn_toggle_funcs.setStyleSheet("QToolButton:checked { background-color: transparent; }")
+        self.btn_toggle_funcs.setObjectName("toggleFunctionsButton")
 
         params_panel = QWidget()
         params_panel_layout = QVBoxLayout(params_panel)
