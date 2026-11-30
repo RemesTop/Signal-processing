@@ -129,7 +129,7 @@ class FunctionsParametersDialog(QDialog):
         funcs_scroll.setWidget(funcs_widget)
 
         self.btn_toggle_funcs = QToolButton()
-        self.btn_toggle_funcs.setText("Hide function selection")
+        self.btn_toggle_funcs.setText("Hide advanced function options")
         self.btn_toggle_funcs.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.btn_toggle_funcs.setCheckable(True)
         self.btn_toggle_funcs.setChecked(True)
@@ -146,7 +146,7 @@ class FunctionsParametersDialog(QDialog):
             """Toggle visibility of the function selection section and resize the window."""
             funcs_scroll.setVisible(visible)
             self.btn_toggle_funcs.setArrowType(Qt.RightArrow if visible else Qt.LeftArrow)
-            self.btn_toggle_funcs.setText("Hide function selection" if visible else "Show function selection")
+            self.btn_toggle_funcs.setText("Hide advanced function options" if visible else "Show advanced function options")
             
             if visible:
                 self.resize(self.size() + QSize(self.FUNCS_AREA_WIDTH, 0))

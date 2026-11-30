@@ -52,7 +52,7 @@ QToolButton#editButton:pressed {
 
 QToolButton#editButton:disabled {
     background-color: '#242424';
-    color: '#d1d5db';
+    color: '#525252';
     border-color: '#303030';
 }
 
@@ -69,9 +69,4 @@ QToolButton#toggleFunctionsButton:hover {
 
 QToolButton#toggleFunctionsButton:pressed {
     background-color: '#363636';
-}
-
-QToolButton#toggleFunctionsButton:checked {
-    background-color: transparent;
-    border: 1px solid '#3b3b3b';
 }

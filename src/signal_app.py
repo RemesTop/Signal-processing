@@ -22,6 +22,10 @@ from signal_classes import AnalysisResult, Line, PeakSet, Slice
 from functions_parameters_dialog import FunctionsParametersDialog
 from peak_finder import ANALYSIS_FUNCTIONS, AnalysisFunction
 
+from types import SimpleNamespace
+
+from suction_detection import SuctionDetector, export_suction_csv, DEFAULT_MAX_GAP
+from classifier import classify_peak_set, LOW, MIDDLE, HIGH
 
 # Main app window for the project
 class SignalApp(QWidget):
@@ -39,6 +43,8 @@ class SignalApp(QWidget):
     SLICE_OVERLAP_SECONDS = 1.0
     # Step size in seconds for the quick jump arrow buttons (10 minutes)
     JUMP_STEP_SECONDS = 600.0
+    # Overlay colours for the amplitude classes (classified within each suction)
+    CLASS_COLORS = {LOW: "#3b82f6", MIDDLE: "#eab308", HIGH: "#ef4444"}
     
     def __init__(self):
         super().__init__()
@@ -83,6 +89,10 @@ class SignalApp(QWidget):
         file_menu = self.menu_bar.addMenu("File")
         self.action_convert_files = file_menu.addAction("Convert CSV files to DAT")
         self.action_convert_files.triggered.connect(self.convert_files)
+
+        self.action_export_suctions = file_menu.addAction("Export suctions to CSV...")
+        self.action_export_suctions.setEnabled(False)
+        self.action_export_suctions.triggered.connect(self.export_suctions)
         
         view_menu = self.menu_bar.addMenu("View")
         self.action_param_window = view_menu.addAction("Analysis functions and parameters")
@@ -101,6 +111,10 @@ class SignalApp(QWidget):
         self.action_multi_color_peaksets = view_menu.addAction("Use multiple colors for peak sets")
         self.action_multi_color_peaksets.setCheckable(True)
         self.action_multi_color_peaksets.toggled.connect(self._on_multi_color_peaksets_toggled)
+
+        self.action_show_classification = view_menu.addAction("Show amplitude classes by suction")
+        self.action_show_classification.setCheckable(True)
+        self.action_show_classification.toggled.connect(self._on_show_classification_toggled)
         
 
         # 1. Text input for file path and browse button
@@ -135,7 +149,13 @@ class SignalApp(QWidget):
         self.edit_run_btn.setToolTip("Open function and parameter editor")
         self.edit_run_btn.clicked.connect(lambda: self.action_param_window.setChecked(True))
 
-        # 5. Graph jump navigation controls (hidden until a graph is displayed)
+         # 5. Export suctions button (enabled once a signal has been analyzed)
+        self.export_btn = QPushButton("Export suctions")
+        self.export_btn.setToolTip("Export a CSV report of the suctions of the whole file")
+        self.export_btn.setEnabled(False)
+        self.export_btn.clicked.connect(self.export_suctions)
+
+        # 6. Graph jump navigation controls (hidden until a graph is displayed)
         self.jump_controls = QWidget()
         jump_layout = QHBoxLayout(self.jump_controls)
         jump_layout.setContentsMargins(0, 0, 0, 0)
@@ -196,6 +216,15 @@ class SignalApp(QWidget):
         self.pan_timer.setInterval(50)
         self.pan_timer.timeout.connect(self._reload_visible_slice)
 
+        self._last_result: AnalysisResult | None = None
+        self._classification_items: list = []
+        self._export_running = False
+        self._export_worker = None
+
+        self._last_result: AnalysisResult | None = None
+        self._classification_items: list = []
+        self._export_running = False
+
         # Keep y-axis fixed while panning x; prefetch slices on large files
         view_box.setMouseEnabled(x=True, y=False)
         view_box.sigXRangeChanged.connect(self._on_x_range_changed)
@@ -207,6 +236,7 @@ class SignalApp(QWidget):
         top_layout.addWidget(self.channel_combo)
         top_layout.addWidget(self.btn)
         top_layout.addWidget(self.edit_run_btn)
+        top_layout.addWidget(self.export_btn)
         top_layout.addSpacing(12)
         top_layout.addWidget(self.jump_controls)
 
@@ -390,6 +420,13 @@ class SignalApp(QWidget):
             )
         self.action_multi_color_peaksets.setChecked(multi_color_peaksets)
 
+        saved_show_classes = self.settings.value("show_classification", False)
+        if isinstance(saved_show_classes, bool):
+            show_classes = saved_show_classes
+        else:
+            show_classes = str(saved_show_classes).strip().lower() in ("true", "1", "yes")
+        self.action_show_classification.setChecked(show_classes)
+
         saved_function_selection_visible = self.settings.value("function_selection_visible", False)
         if isinstance(saved_function_selection_visible, bool):
             function_selection_visible = saved_function_selection_visible
@@ -483,6 +520,7 @@ class SignalApp(QWidget):
         self.settings.setValue("channel_selection", self.channel_combo.currentText())
         self.settings.setValue("auto_y_range", self.action_auto_y_range.isChecked())
         self.settings.setValue("multi_color_peak_sets", self.action_multi_color_peaksets.isChecked())
+        self.settings.setValue("show_classification", self.action_show_classification.isChecked())
         self.settings.setValue("function_selection_visible", self.parameters_dialog.btn_toggle_funcs.isChecked())
         self.settings.sync()
 
@@ -872,6 +910,10 @@ class SignalApp(QWidget):
             peak_totals=self._displayed_peak_totals(),
             loading_peak_keys=self._current_loading_peak_keys(result.peak_sets),
         )
+        self._last_result = result
+        self._refresh_classification()
+        if not self._export_running:
+            self._set_export_enabled(True)
         if count_worker is not None:
             QThreadPool.globalInstance().start(count_worker)
         self.jump_controls.setVisible(True)
@@ -1031,7 +1073,144 @@ class SignalApp(QWidget):
         """Persist the visibility of the function selection panel."""
         self.settings.setValue("function_selection_visible", visible)
         self.settings.sync()
-            
+
+    def _on_show_classification_toggled(self, enabled: bool):
+        """Show or hide the per-suction amplitude class overlay and persist the choice."""
+        self.settings.setValue("show_classification", enabled)
+        self.settings.sync()
+        self._refresh_classification()
+
+    def _clear_classification(self):
+        for item in self._classification_items:
+            self.plot_widget.removeItem(item)
+        self._classification_items = []
+
+    def _refresh_classification(self):
+        """Redraw the low/middle/high overlay for the currently displayed slice."""
+        self._clear_classification()
+        result = self._last_result
+        if result is None or not self.action_show_classification.isChecked():
+            return
+
+        for peak_set in result.peak_sets:
+            if len(peak_set.x) == 0:
+                continue
+            detector = SuctionDetector.from_peak_set(peak_set, max_gap=DEFAULT_MAX_GAP)
+            classes = classify_peak_set(peak_set, detector.peak_labels())
+            x = np.asarray(peak_set.x)
+            y = np.asarray(peak_set.y)
+            for name in (LOW, MIDDLE, HIGH):
+                mask = classes == name
+                if not mask.any():
+                    continue
+                item = pg.ScatterPlotItem(
+                    x[mask], y[mask],
+                    symbol="o", size=11,
+                    pen=pg.mkPen("k", width=1), brush=pg.mkBrush(self.CLASS_COLORS[name]),
+                    name=f"{peak_set.label} ch{peak_set.channel + 1}: {name}",
+                )
+                item.setZValue(10)
+                self.plot_widget.addItem(item)
+                self._classification_items.append(item)
+
+    # ---- Suction CSV export
+
+    def _set_export_enabled(self, enabled: bool):
+        self.export_btn.setEnabled(enabled)
+        self.action_export_suctions.setEnabled(enabled)
+
+    def export_suctions(self):
+        """Ask for a save location, then export suctions of the whole file to CSV."""
+        if not self._has_loaded_signal() or self._export_running:
+            return
+        default_name = str(Path(self.file_input.text().strip()).with_suffix("")) + "_suctions.csv"
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export suctions", default_name, "CSV files (*.csv)"
+        )
+        if not path:
+            return
+        if not Path(path).suffix:
+            path += ".csv"
+
+        self._export_running = True
+        self._set_export_enabled(False)
+        self.plot_widget.setTitle("Exporting suctions, please wait...")
+
+        worker = Worker(
+            self._export_suctions_task,
+            self.reader,
+            path,
+            self.channel_combo.currentText(),
+            self.active_analyses,
+            {k: dict(v) for k, v in self.analysis_parameters.items()},
+            self.visible_slice_seconds * 2.0,
+        )
+        worker.signals.result.connect(self._on_export_finished)
+        worker.signals.error.connect(self._on_export_error)
+        worker.signals.finished.connect(self._on_export_worker_finished)
+        self._export_worker = worker
+        QThreadPool.globalInstance().start(worker)
+
+    def _export_suctions_task(self, reader, path, channel_choice, analyses, parameters, chunk_sec):
+        """Background task: find peaks over the whole file in chunks, then write the suction CSV.
+
+        Suctions are detected on the complete peak list, so a suction that crosses a
+        chunk boundary is not split.
+        """
+        total_duration = reader.total_samples / reader.sample_rate
+        channel_indices = self._channel_indices_for(channel_choice)
+        collected: dict[tuple, dict] = {}  # (label, channel) -> {"x": [], "y": [], "props": []}
+
+        for analysis in analyses:
+            t = 0.0
+            while t < total_duration - 1e-9:
+                end = min(total_duration, t + chunk_sec)
+                result = self._analyze_slice(reader, t, end, channel_indices, (analysis,), parameters)
+                for ps in result.peak_sets:
+                    entry = collected.setdefault(
+                        (ps.label, ps.channel), {"x": [], "y": [], "props": []}
+                    )
+                    entry["x"].append(np.asarray(ps.x))
+                    entry["y"].append(np.asarray(ps.y))
+                    entry["props"].append(ps.properties)
+                t = end
+
+        merged = []
+        for (label, channel), entry in collected.items():
+            x = np.concatenate(entry["x"])
+            y = np.concatenate(entry["y"])
+            # Keep only per-peak properties present in every chunk
+            keys = set.intersection(*(set(p.keys()) for p in entry["props"]))
+            props = {}
+            for key in keys:
+                parts = [np.atleast_1d(np.asarray(p[key])) for p in entry["props"]]
+                joined = np.concatenate(parts)
+                if len(joined) == len(x):
+                    props[key] = joined
+            merged.append(PeakSet(x, y, channel, label, props))
+
+        # export_suction_csv only needs `.peak_sets`
+        n_rows = export_suction_csv(SimpleNamespace(peak_sets=merged), path)
+        return n_rows, path
+
+    def _on_export_finished(self, payload):
+        n_rows, path = payload
+        QMessageBox.information(
+            self, "Export complete", f"Exported {n_rows} suction(s) to:\n{path}"
+        )
+
+    def _on_export_error(self, error):
+        QMessageBox.critical(
+            self, "Suction export failed", f"{error[0].__name__}: {error[1]}"
+        )
+
+    def _on_export_worker_finished(self):
+        self._export_running = False
+        self._export_worker = None
+        self._set_export_enabled(self._has_loaded_signal())
+        if self._has_loaded_signal():
+            self._update_plot_title()
+
 
 def main():
     app = QApplication(sys.argv)
