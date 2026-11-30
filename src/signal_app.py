@@ -562,7 +562,11 @@ class SignalApp(QWidget):
                 self.plot_data()
 
     def closeEvent(self, event):
-        """Save settings on closing the application."""
+        """Save settings and cancel background work on closing the application."""
+        self.pan_timer.stop()
+        self._analysis_request_id += 1
+        self._invalidate_total_peak_count()
+        QThreadPool.globalInstance().clear()
         self.save_settings()
         super().closeEvent(event)
 
@@ -749,12 +753,22 @@ class SignalApp(QWidget):
                         analysis_counts[key] = initial_counts.get(key, 0)
                     analysis_counts[key] += len(peak_set.x)
                 if analysis_counts:
-                    self._peak_count_progress.emit(count_id, dict(analysis_counts), False)
+                    if count_id != self._peak_count_request_id:
+                        return count_id, None
+                    try:
+                        self._peak_count_progress.emit(count_id, dict(analysis_counts), False)
+                    except RuntimeError:
+                        return count_id, None
                 t = end
 
             all_counts.update(analysis_counts)
             if analysis_counts:
-                self._peak_count_progress.emit(count_id, dict(analysis_counts), True)
+                if count_id != self._peak_count_request_id:
+                    return count_id, None
+                try:
+                    self._peak_count_progress.emit(count_id, dict(analysis_counts), True)
+                except RuntimeError:
+                    return count_id, None
 
         return count_id, all_counts
 
