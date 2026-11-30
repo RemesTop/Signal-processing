@@ -167,6 +167,31 @@ def update_peak_legend_labels(
         legend.updateSize()
 
 
+def _result_y_bounds(result: AnalysisResult) -> tuple[float, float] | None:
+    """Return finite `(y_min, y_max)` across all lines and peak sets in `result`."""
+    y_min = np.inf
+    y_max = -np.inf
+    for series in (*result.lines, *result.peak_sets):
+        y = np.asarray(series.y)
+        if y.size == 0:
+            continue
+        lo = float(np.min(y))
+        hi = float(np.max(y))
+        if not (np.isfinite(lo) and np.isfinite(hi)):
+            finite = y[np.isfinite(y)]
+            if finite.size == 0:
+                continue
+            lo = float(np.min(finite))
+            hi = float(np.max(finite))
+        if lo < y_min:
+            y_min = lo
+        if hi > y_max:
+            y_max = hi
+    if not (np.isfinite(y_min) and np.isfinite(y_max)):
+        return None
+    return y_min, y_max
+
+
 def plot_signal(
     plot_widget: pg.PlotWidget,
     result: AnalysisResult,
@@ -271,10 +296,12 @@ def plot_signal(
     if auto_y_range:
         view_box.enableAutoRange(axis=pg.ViewBox.YAxis)
     elif reset_y_range:
-        # Fit Y once and lock it so the Y axis does not rescale while panning
-        view_box.enableAutoRange(axis=pg.ViewBox.YAxis)
-        view_box.updateAutoRange()
-        view_box.disableAutoRange(axis=pg.ViewBox.YAxis)
+        # Fit Y once to all plotted data (ignoring clipToView) and lock it while panning
+        y_bounds = _result_y_bounds(result)
+        if y_bounds is not None:
+            view_box.setYRange(y_bounds[0], y_bounds[1])
+        else:
+            view_box.disableAutoRange(axis=pg.ViewBox.YAxis)
     else:
         view_box.disableAutoRange(axis=pg.ViewBox.YAxis)
 

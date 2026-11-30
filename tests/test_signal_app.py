@@ -400,3 +400,49 @@ def test_count_total_peaks_runs_per_function_across_chunks(app_window):
     assert any(done and counts == {("Raw", 0): 4} for _, counts, done in progress_events)
 
 
+def test_reset_y_range_fits_offscreen_lines_and_peaks_when_zoomed(app_window):
+    app_window.show()
+    time = np.linspace(0.0, 240.0, 2401)
+    y_base = np.zeros_like(time)
+
+    res1 = AnalysisResult(Slice(time, y_base[:, None]))
+    res1.line(time, y_base, 0, "Processed")
+    plot_signal(
+        app_window.plot_widget,
+        res1,
+        x_limits=(0.0, 240.0),
+        max_x_range=240.0,
+        reset_x_range=True,
+        reset_y_range=True,
+    )
+
+    # Zoom to the right half so t < 120s is clipped out of view
+    view_box = app_window.plot_widget.getViewBox()
+    view_box.setXRange(125.0, 240.0, padding=0)
+    QApplication.processEvents()
+
+    # Re-plot with a line and peak whose extreme Y values lie outside the zoomed X window
+    y_new = np.full_like(time, 100.0)
+    y_new[time < 60.0] = 2000.0
+    y_new[(time >= 60.0) & (time < 90.0)] = -500.0
+    res2 = AnalysisResult(Slice(time, y_base[:, None]))
+    res2.line(time, y_base, 0, "Processed")
+    res2.line(time, y_new, 0, "Decimated SciPy")
+    res2.peaks(np.array([30.0, 180.0]), np.array([2100.0, 120.0]), 0, "Decimated SciPy")
+
+    plot_signal(
+        app_window.plot_widget,
+        res2,
+        x_limits=(0.0, 240.0),
+        max_x_range=240.0,
+        reset_x_range=False,
+        reset_y_range=True,
+    )
+
+    y_min, y_max = view_box.viewRange()[1]
+    assert y_min <= -500.0
+    assert y_max >= 2100.0
+    assert not view_box.autoRangeEnabled()[1]
+
+
+
