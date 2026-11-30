@@ -1,16 +1,16 @@
+"""
+Tests for the signal_classes module. To test the signal_classes, run the following command in the terminal:
+pytest tests/test_signalClasses.py
+
+WRITTEN BY ARTIFICIAL INTELLIGENCE (AI) - CLAUDE SONNET 5.5
+Last modified: 30.11.2026
+"""
 import dataclasses
 
 import numpy as np
 import pytest
 
 from signal_classes import AnalysisResult, Line, PeakSet, Slice
-
-"""
-WRITTEN BY ARTICIAL INTELLIGENCE (AI) - CLAUDE SONNET 5.5
-Tests for the signal_classes module. To test the signal_classes, run the following command in the terminal:
-pytest tests/test_signalClasses.py
-Last modified: 17.11.2026
-"""
 
 
 # ---------------------------------------------------------------- fixtures
@@ -46,9 +46,15 @@ class TestSlice:
     def test_default_channel_indices_is_all_channels(self, sl):
         assert sl.channel_indices == (0, 1, 2)
 
+    def test_default_channel_indices_for_single_channel(self):
+        assert Slice(np.arange(3.0), np.zeros((3, 1))).channel_indices == (0,)
+
     def test_explicit_channel_indices_preserved(self, time, data):
         s = Slice(time, data, channel_indices=(2,))
         assert s.channel_indices == (2,)
+
+    def test_channel_indices_order_preserved(self, time, data):
+        assert Slice(time, data, channel_indices=(2, 0)).channel_indices == (2, 0)
 
     def test_empty_channel_indices_not_replaced(self, time, data):
         # () is not None, so it must be kept as-is
@@ -66,6 +72,11 @@ class TestSlice:
     def test_length_mismatch(self, time):
         with pytest.raises(ValueError, match="same number of samples"):
             Slice(time, np.zeros((5, 2)))
+
+    def test_empty_slice_is_allowed(self):
+        s = Slice(np.array([]), np.empty((0, 2)))
+        assert s.channels == 2
+        assert s.channel_indices == (0, 1)
 
     def test_is_frozen(self, sl):
         with pytest.raises(dataclasses.FrozenInstanceError):
@@ -100,6 +111,10 @@ class TestSlice:
         s = Slice(np.array([1.0, 1.0, 1.0]), np.zeros((3, 1)))
         assert s.sample_rate == 1.0
 
+    def test_sample_rate_decreasing_time_defaults_to_one(self):
+        s = Slice(np.array([2.0, 1.0, 0.0]), np.zeros((3, 1)))
+        assert s.sample_rate == 1.0
+
 
 # ---------------------------------------------------------------- Line / PeakSet
 
@@ -126,15 +141,28 @@ class TestPeakSet:
         np.testing.assert_array_equal(p.x, [1, 2])
         np.testing.assert_array_equal(p.y, [3, 4])
 
+    def test_has_no_color_field(self):
+        assert [f.name for f in dataclasses.fields(PeakSet)] == \
+            ["x", "y", "channel", "label", "properties"]
+
     def test_properties_default_empty(self):
         p = PeakSet(np.zeros(1), np.zeros(1), 0, "pk")
         assert p.properties == {}
+
+    def test_properties_are_stored(self):
+        props = {"prominences": np.array([0.5])}
+        p = PeakSet(np.zeros(1), np.zeros(1), 0, "pk", props)
+        assert p.properties is props
 
     def test_default_properties_not_shared_between_instances(self):
         a = PeakSet(np.zeros(1), np.zeros(1), 0, "a")
         b = PeakSet(np.zeros(1), np.zeros(1), 0, "b")
         a.properties["height"] = np.array([1.0])
         assert b.properties == {}
+
+    def test_label_is_required(self):
+        with pytest.raises(TypeError):
+            PeakSet(np.zeros(1), np.zeros(1), 0)
 
     def test_is_frozen(self):
         p = PeakSet(np.zeros(1), np.zeros(1), 0, "pk")
@@ -155,6 +183,14 @@ class TestAnalysisResult:
         a, b = AnalysisResult(sl), AnalysisResult(sl)
         a.line(np.zeros(2), np.zeros(2), 0, "x")
         assert b.lines == []
+        assert b.peak_sets == []
+
+    def test_is_mutable(self, sl):
+        r = AnalysisResult(sl)
+        r.lines = []
+        assert r.lines == []
+
+    # --- line()
 
     def test_line_appends_line(self, sl):
         r = AnalysisResult(sl)
@@ -175,9 +211,10 @@ class TestAnalysisResult:
         r.line(np.zeros(1), np.zeros(1), 0, "same")
         r.line(np.ones(1), np.ones(1), 0, "same")
         assert [l.label for l in r.lines] == ["same", "same"]
+        assert [l.channel for l in r.lines] == [0, 1]
         assert r.lines[1].x[0] == 1
 
-    def test_peaks_defaults(self, sl):
+    def test_line_does_not_touch_peak_sets(self, sl):
         r = AnalysisResult(sl)
         r.peaks(np.array([1.0]), np.array([2.0]), 0, "peaks")
         p = r.peak_sets[0]
@@ -186,7 +223,7 @@ class TestAnalysisResult:
         assert p.label == "peaks"
         assert p.properties == {}
 
-    def test_peaks_with_properties_and_custom_args(self, sl):
+    def test_peaks_with_properties(self, sl):
         r = AnalysisResult(sl)
         props = {"prominence": np.array([0.5, 0.7])}
         r.peaks(np.array([1, 2]), np.array([3, 4]), 5, "mine", props)
@@ -199,6 +236,12 @@ class TestAnalysisResult:
         r = AnalysisResult(sl)
         r.peaks(np.zeros(1), np.zeros(1), 0, "peaks", properties=None)
         assert r.peak_sets[0].properties == {}
+
+    def test_peaks_requires_channel_and_label(self, sl):
+        with pytest.raises(TypeError):
+            AnalysisResult(sl).peaks(np.zeros(1), np.zeros(1))
+        with pytest.raises(TypeError):
+            AnalysisResult(sl).peaks(np.zeros(1), np.zeros(1), 0)
 
     def test_peaks_returns_none(self, sl):
         assert AnalysisResult(sl).peaks(np.zeros(1), np.zeros(1), 0, "peaks") is None
@@ -243,12 +286,24 @@ class TestLineFromSlice:
         s = Slice(time, data, channel_indices=(2, 0))
         r = AnalysisResult.line_from_slice(s)
         assert [l.label for l in r.lines] == ["Channel 3", "Channel 1"]
+        assert [l.channel for l in r.lines] == [2, 0]
 
     def test_empty_channel_indices_gives_no_lines(self, time, data):
         s = Slice(time, data, channel_indices=())
         assert AnalysisResult.line_from_slice(s).lines == []
 
+    def test_channel_index_outside_data_raises(self, time, data):
+        s = Slice(time, data, channel_indices=(5,))
+        with pytest.raises(IndexError):
+            AnalysisResult.line_from_slice(s)
+
     def test_works_when_called_via_instance_or_class(self, sl):
         # staticmethod: should behave identically either way
         r = AnalysisResult(sl).line_from_slice(sl)
         assert len(r.lines) == 3
+
+    def test_result_is_independent_of_the_instance_it_was_called_on(self, sl):
+        other = AnalysisResult(sl)
+        r = other.line_from_slice(sl)
+        assert r is not other
+        assert other.lines == []
