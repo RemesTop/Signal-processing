@@ -47,22 +47,43 @@ def _attach_fake_plot(window: SignalApp, total_duration: float = 3600.0, sample_
     )
 
 
-def test_jump_controls_hidden_until_graph_is_shown(app_window):
+def test_jump_controls_disabled_until_graph_is_shown(app_window):
     app_window.show()
     QApplication.processEvents()
-    assert app_window.jump_controls.isHidden()
-    assert not app_window.jump_controls.isVisible()
+    assert app_window.jump_controls.isVisible()
+    assert not app_window.jump_controls.isEnabled()
 
     run_geometry_before = app_window.btn.geometry()
     file_input_geometry_before = app_window.file_input.geometry()
 
     _attach_fake_plot(app_window, total_duration=1800.0)
     QApplication.processEvents()
-    assert not app_window.jump_controls.isHidden()
     assert app_window.jump_controls.isVisible()
+    assert app_window.jump_controls.isEnabled()
     assert app_window.btn.geometry() == run_geometry_before
     assert app_window.file_input.geometry() == file_input_geometry_before
-    assert app_window.jump_controls.x() >= app_window.btn.geometry().right() + 12
+    assert app_window.jump_controls.y() >= app_window.plot_widget.geometry().bottom()
+    assert app_window.export_btn.x() >= app_window.jump_controls.geometry().right() + 12
+
+
+def test_graph_options_button_position_and_toggle(app_window):
+    app_window.show()
+    QApplication.processEvents()
+
+    assert app_window.edit_run_btn.text() == "Graph options"
+    assert app_window.edit_run_btn.geometry().right() <= app_window.btn.geometry().left()
+    assert not app_window.parameters_dialog.isVisible()
+
+    app_window.edit_run_btn.click()
+    QApplication.processEvents()
+    assert app_window.parameters_dialog.isVisible()
+    assert app_window.edit_run_btn.isEnabled()
+    assert app_window.edit_run_btn.isChecked()
+
+    app_window.edit_run_btn.click()
+    QApplication.processEvents()
+    assert not app_window.parameters_dialog.isVisible()
+    assert not app_window.edit_run_btn.isChecked()
 
 
 def test_auto_y_range_setting_loads_saves_and_reaches_plot(app_window):

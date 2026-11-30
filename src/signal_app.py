@@ -141,13 +141,14 @@ class SignalApp(QWidget):
         self.run_from_time_action.triggered.connect(self.run_at_time)
         self.btn.setMenu(self.run_menu)
 
-        # 4. Edit Run button (opens the editor dialog)
+        # 4. Graph options button (toggles the editor dialog)
         self.edit_run_btn = QToolButton()
         self.edit_run_btn.setObjectName("editButton")
-        self.edit_run_btn.setText("Edit run")
+        self.edit_run_btn.setText("Graph options")
         self.edit_run_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        self.edit_run_btn.setToolTip("Open function and parameter editor")
-        self.edit_run_btn.clicked.connect(lambda: self.action_param_window.setChecked(True))
+        self.edit_run_btn.setToolTip("Open or close function and parameter editor")
+        self.edit_run_btn.setCheckable(True)
+        self.edit_run_btn.clicked.connect(self.action_param_window.toggle)
 
          # 5. Export suctions button (enabled once a signal has been analyzed)
         self.export_btn = QPushButton("Export suctions")
@@ -155,7 +156,7 @@ class SignalApp(QWidget):
         self.export_btn.setEnabled(False)
         self.export_btn.clicked.connect(self.export_suctions)
 
-        # 6. Graph jump navigation controls (hidden until a graph is displayed)
+        # 6. Graph jump navigation controls (disabled until a graph is displayed)
         self.jump_controls = QWidget()
         jump_layout = QHBoxLayout(self.jump_controls)
         jump_layout.setContentsMargins(0, 0, 0, 0)
@@ -184,10 +185,7 @@ class SignalApp(QWidget):
         jump_layout.addWidget(self.jump_input)
         jump_layout.addWidget(self.jump_back_btn)
         jump_layout.addWidget(self.jump_forward_btn)
-        jump_size_policy = self.jump_controls.sizePolicy()
-        jump_size_policy.setRetainSizeWhenHidden(True)
-        self.jump_controls.setSizePolicy(jump_size_policy)
-        self.jump_controls.setVisible(False)
+        self.jump_controls.setEnabled(False)
 
         # Plot widget
         self.plot_widget = pg.PlotWidget(axisItems={"bottom": TimeAxisItem(orientation="bottom")})
@@ -234,16 +232,20 @@ class SignalApp(QWidget):
         top_layout.addWidget(self.file_input, 1)
         top_layout.addWidget(self.browse_btn)
         top_layout.addWidget(self.channel_combo)
-        top_layout.addWidget(self.btn)
         top_layout.addWidget(self.edit_run_btn)
-        top_layout.addWidget(self.export_btn)
-        top_layout.addSpacing(12)
-        top_layout.addWidget(self.jump_controls)
+        top_layout.addWidget(self.btn)
+
+        bottom_layout = QHBoxLayout()
+        bottom_layout.addWidget(self.jump_controls)
+        bottom_layout.addSpacing(12)
+        bottom_layout.addWidget(self.export_btn)
+        bottom_layout.addStretch(1)
 
         layout = QVBoxLayout(self)
         layout.setMenuBar(self.menu_bar)
         layout.addLayout(top_layout)
-        layout.addWidget(self.plot_widget)
+        layout.addWidget(self.plot_widget, 1)
+        layout.addLayout(bottom_layout)
 
         # Restore saved settings on startup
         self.load_settings()
@@ -916,7 +918,7 @@ class SignalApp(QWidget):
             self._set_export_enabled(True)
         if count_worker is not None:
             QThreadPool.globalInstance().start(count_worker)
-        self.jump_controls.setVisible(True)
+        self.jump_controls.setEnabled(True)
         self.btn.setEnabled(True)
 
         # Re-check in case the user panned further while the worker was running
@@ -1041,10 +1043,9 @@ class SignalApp(QWidget):
     
     def _on_param_window_toggled(self, enabled: bool):
         """Toggle the visibility of the function and parameter editor
-        and update the Edit run button."""
+        and update the Graph options button."""
         self.parameters_dialog.setVisible(enabled)
-        self.edit_run_btn.setText("Editor open" if enabled else "Edit run")
-        self.edit_run_btn.setDisabled(enabled)
+        self.edit_run_btn.setChecked(enabled)
     
     def _on_plot_auto_y_range_toggled(self, enabled: bool):
         """Toggle automatic y range fit for the plot and save it."""
