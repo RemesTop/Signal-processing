@@ -30,7 +30,7 @@ class SignalApp(QWidget):
     _peak_count_progress = Signal(int, object, bool)
     
     # Analysis function selected by default if there are no saved selections
-    DEFAULT_ANALYSIS = ANALYSIS_FUNCTIONS["Raw signal with peaks"]
+    DEFAULT_ANALYSIS = ANALYSIS_FUNCTIONS["Processed"]
     # Default length of the visible slice in seconds (loaded slice is 2x for off-screen buffering)
     DEFAULT_VISIBLE_SLICE_SECONDS = 240
     # Start prefetching next slice when visible edge is within 20% of the loaded slice boundary
@@ -74,6 +74,7 @@ class SignalApp(QWidget):
         )
         self.parameters_dialog.changes_applied.connect(self.update_analysis_functions)
         self.parameters_dialog.closed.connect(lambda: self.action_param_window.setChecked(False))
+        self.parameters_dialog.btn_toggle_funcs.toggled.connect(self._on_function_selection_toggled)
 
 
         # Menu bar
@@ -87,10 +88,13 @@ class SignalApp(QWidget):
         self.action_param_window = view_menu.addAction("Analysis functions and parameters")
         self.action_param_window.setCheckable(True)
         self.action_param_window.setChecked(False)
-        self.action_param_window.toggled.connect(self.parameters_dialog.setVisible)
+        self.action_param_window.toggled.connect(self._on_param_window_toggled)
         view_menu.addSeparator()
         options_section = view_menu.addAction("Options")
         options_section.setDisabled(True)
+        self.action_param_window_auto_open = view_menu.addAction("Open parameter window on run")
+        self.action_param_window_auto_open.setCheckable(True)
+        self.action_param_window_auto_open.toggled.connect(self._on_param_window_auto_open_toggled)
         self.action_auto_y_range = view_menu.addAction("Auto Y range on zoom")
         self.action_auto_y_range.setCheckable(True)
         self.action_auto_y_range.toggled.connect(self._on_plot_auto_y_range_toggled)
@@ -123,7 +127,15 @@ class SignalApp(QWidget):
         self.run_from_time_action.triggered.connect(self.run_at_time)
         self.btn.setMenu(self.run_menu)
 
-        # 4. Graph jump navigation controls (hidden until a graph is displayed)
+        # 4. Edit Run button (opens the editor dialog)
+        self.edit_run_btn = QToolButton()
+        self.edit_run_btn.setObjectName("editButton")
+        self.edit_run_btn.setText("Edit run")
+        self.edit_run_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.edit_run_btn.setToolTip("Open function and parameter editor")
+        self.edit_run_btn.clicked.connect(lambda: self.action_param_window.setChecked(True))
+
+        # 5. Graph jump navigation controls (hidden until a graph is displayed)
         self.jump_controls = QWidget()
         jump_layout = QHBoxLayout(self.jump_controls)
         jump_layout.setContentsMargins(0, 0, 0, 0)
@@ -194,6 +206,7 @@ class SignalApp(QWidget):
         top_layout.addWidget(self.browse_btn)
         top_layout.addWidget(self.channel_combo)
         top_layout.addWidget(self.btn)
+        top_layout.addWidget(self.edit_run_btn)
         top_layout.addSpacing(12)
         top_layout.addWidget(self.jump_controls)
 
@@ -377,6 +390,15 @@ class SignalApp(QWidget):
             )
         self.action_multi_color_peaksets.setChecked(multi_color_peaksets)
 
+        saved_function_selection_visible = self.settings.value("function_selection_visible", False)
+        if isinstance(saved_function_selection_visible, bool):
+            function_selection_visible = saved_function_selection_visible
+        else:
+            function_selection_visible = (
+                str(saved_function_selection_visible).strip().lower() not in ("false", "0", "no", "")
+            )
+        self.parameters_dialog.btn_toggle_funcs.setChecked(function_selection_visible)
+
         # Selected analysis functions and their parameters
         saved_analyses = self.settings.value("analysis_functions", "")
         analyses = ()
@@ -461,6 +483,7 @@ class SignalApp(QWidget):
         self.settings.setValue("channel_selection", self.channel_combo.currentText())
         self.settings.setValue("auto_y_range", self.action_auto_y_range.isChecked())
         self.settings.setValue("multi_color_peak_sets", self.action_multi_color_peaksets.isChecked())
+        self.settings.setValue("function_selection_visible", self.parameters_dialog.btn_toggle_funcs.isChecked())
         self.settings.sync()
 
     def save_analysis_functions_and_parameters(self, evaluate: bool = True):
@@ -830,7 +853,7 @@ class SignalApp(QWidget):
 
         self._update_plot_title()
         # Show the parameter editing dialog on initial load
-        if reset_x_range:
+        if self.action_param_window_auto_open.isChecked() and reset_x_range:
             self.action_param_window.setChecked(True)
 
         x_limits = (0.0, total_duration) if total_duration > 0 else None
@@ -974,6 +997,13 @@ class SignalApp(QWidget):
         self.batch_conversion_worker = None
         
     
+    def _on_param_window_toggled(self, enabled: bool):
+        """Toggle the visibility of the function and parameter editor
+        and update the Edit run button."""
+        self.parameters_dialog.setVisible(enabled)
+        self.edit_run_btn.setText("Editor open" if enabled else "Edit run")
+        self.edit_run_btn.setDisabled(enabled)
+    
     def _on_plot_auto_y_range_toggled(self, enabled: bool):
         """Toggle automatic y range fit for the plot and save it."""
         view_box = self.plot_widget.getPlotItem().getViewBox()
@@ -990,6 +1020,16 @@ class SignalApp(QWidget):
         set_peakset_colors(enabled)
         update_peakset_colors(self.plot_widget)
         self.settings.setValue("multi_color_peak_sets", enabled)
+        self.settings.sync()
+    
+    def _on_param_window_auto_open_toggled(self, enabled: bool):
+        """Toggle the function and parameter window automatically opening."""
+        self.settings.setValue("auto_param_window", enabled)
+        self.settings.sync()
+
+    def _on_function_selection_toggled(self, visible: bool):
+        """Persist the visibility of the function selection panel."""
+        self.settings.setValue("function_selection_visible", visible)
         self.settings.sync()
             
 
