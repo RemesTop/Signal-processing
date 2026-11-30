@@ -194,8 +194,12 @@ class SignalApp(QWidget):
         self.plot_widget.setLabel("left", "Reading")
         self.plot_widget.setTitle(" ")
         view_box: pg.ViewBox = self.plot_widget.getViewBox()
+        plot_item = self.plot_widget.getPlotItem()
         # Set grid opacity
-        self.plot_widget.getPlotItem().showGrid(x=True, y=True, alpha=0.3)
+        plot_item.showGrid(x=True, y=True, alpha=0.3)
+        # Remove Plot Options (Transforms/Downsample/Points) and Export from context menu
+        plot_item.ctrlMenu = None
+        plot_item.scene().contextMenu = None
         # State for slice-based loading and whole-file peak counting on large files
         self.loaded_range: tuple[float, float] | None = None
         self._analysis_request_id = 0
