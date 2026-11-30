@@ -33,6 +33,29 @@ QPushButton#applyButton:disabled {
     border-color: '#1e3a8a';
 }
 
+QToolButton#editButton {
+    background-color: '#702564eb';
+    color: white;
+    border: 1px solid '#701d4ed8';
+    border-radius: 4px;
+    padding: 3px 0;
+    width: 80px;
+}
+
+QToolButton#editButton:hover {
+    background-color: '#703b82f6';
+}
+
+QToolButton#editButton:pressed {
+    background-color: '#701e40af';
+}
+
+QToolButton#editButton:disabled {
+    background-color: '#242424';
+    color: '#d1d5db';
+    border-color: '#303030';
+}
+
 QToolButton#toggleFunctionsButton {
     background-color: '#424242';
     color: white;

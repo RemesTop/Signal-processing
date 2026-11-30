@@ -88,7 +88,7 @@ class SignalApp(QWidget):
         self.action_param_window = view_menu.addAction("Analysis functions and parameters")
         self.action_param_window.setCheckable(True)
         self.action_param_window.setChecked(False)
-        self.action_param_window.toggled.connect(self.parameters_dialog.setVisible)
+        self.action_param_window.toggled.connect(self._on_param_window_toggled)
         view_menu.addSeparator()
         options_section = view_menu.addAction("Options")
         options_section.setDisabled(True)
@@ -127,7 +127,15 @@ class SignalApp(QWidget):
         self.run_from_time_action.triggered.connect(self.run_at_time)
         self.btn.setMenu(self.run_menu)
 
-        # 4. Graph jump navigation controls (hidden until a graph is displayed)
+        # 4. Edit Run button (opens the editor dialog)
+        self.edit_run_btn = QToolButton()
+        self.edit_run_btn.setObjectName("editButton")
+        self.edit_run_btn.setText("Edit run")
+        self.edit_run_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.edit_run_btn.setToolTip("Open function and parameter editor")
+        self.edit_run_btn.clicked.connect(lambda: self.action_param_window.setChecked(True))
+
+        # 5. Graph jump navigation controls (hidden until a graph is displayed)
         self.jump_controls = QWidget()
         jump_layout = QHBoxLayout(self.jump_controls)
         jump_layout.setContentsMargins(0, 0, 0, 0)
@@ -198,6 +206,7 @@ class SignalApp(QWidget):
         top_layout.addWidget(self.browse_btn)
         top_layout.addWidget(self.channel_combo)
         top_layout.addWidget(self.btn)
+        top_layout.addWidget(self.edit_run_btn)
         top_layout.addSpacing(12)
         top_layout.addWidget(self.jump_controls)
 
@@ -987,6 +996,13 @@ class SignalApp(QWidget):
         self.action_convert_files.setEnabled(True)
         self.batch_conversion_worker = None
         
+    
+    def _on_param_window_toggled(self, enabled: bool):
+        """Toggle the visibility of the function and parameter editor
+        and update the Edit run button."""
+        self.parameters_dialog.setVisible(enabled)
+        self.edit_run_btn.setText("Editor open" if enabled else "Edit run")
+        self.edit_run_btn.setDisabled(enabled)
     
     def _on_plot_auto_y_range_toggled(self, enabled: bool):
         """Toggle automatic y range fit for the plot and save it."""
