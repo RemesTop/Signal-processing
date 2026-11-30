@@ -33,13 +33,22 @@ QPushButton#applyButton:disabled {
     border-color: '#1e3a8a';
 }
 
-QToolButton#toggleFunctionsButton:checked {
-    background-color: transparent;
+QToolButton#toggleFunctionsButton {
+    background-color: '#424242';
+    color: white;
+    border: 1px solid '#636363';
+    border-radius: 4px;
 }
 
-QToolButton#toggleFunctionsButton:unchecked {
-    background-color: '#2563eb';
-    color: white;
-    border: 1px solid '#1d4ed8';
-    border-radius: 4px;
+QToolButton#toggleFunctionsButton:hover {
+    background-color: '#515151';
+}
+
+QToolButton#toggleFunctionsButton:pressed {
+    background-color: '#363636';
+}
+
+QToolButton#toggleFunctionsButton:checked {
+    background-color: transparent;
+    border: 1px solid '#3b3b3b';
 }
