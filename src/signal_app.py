@@ -58,8 +58,13 @@ class SignalApp(QWidget):
         self.setWindowTitle("Signal app")
         self.resize(1200, 700)
 
-        # Options are saved to settings.ini and persist when restarting the app
-        settings_file = Path(__file__).resolve().parent / "settings.ini"
+        # Options are saved to settings.ini next to the executable (or src/ when running from source)
+        settings_dir = (
+            Path(sys.executable).resolve().parent
+            if getattr(sys, "frozen", False)
+            else Path(__file__).resolve().parent
+        )
+        settings_file = settings_dir / "settings.ini"
         self.settings = QSettings(str(settings_file), QSettings.IniFormat)
 
         # Analysis functions that are run for each slice
@@ -222,10 +227,6 @@ class SignalApp(QWidget):
         self._classification_items: list = []
         self._export_running = False
         self._export_worker = None
-
-        self._last_result: AnalysisResult | None = None
-        self._classification_items: list = []
-        self._export_running = False
 
         # Keep y-axis fixed while panning x; prefetch slices on large files
         view_box.setMouseEnabled(x=True, y=False)
@@ -411,6 +412,13 @@ class SignalApp(QWidget):
         else:
             self.channel_combo.setCurrentText("Both channels")
 
+        saved_auto_param_window = self.settings.value("auto_param_window", False)
+        if isinstance(saved_auto_param_window, bool):
+            auto_param_window = saved_auto_param_window
+        else:
+            auto_param_window = str(saved_auto_param_window).strip().lower() in ("true", "1", "yes")
+        self.action_param_window_auto_open.setChecked(auto_param_window)
+
         saved_auto_y_range = self.settings.value("auto_y_range", False)
         if isinstance(saved_auto_y_range, bool):
             auto_y_range = saved_auto_y_range
@@ -525,6 +533,7 @@ class SignalApp(QWidget):
         """
         self.settings.setValue("file_path", self.file_input.text())
         self.settings.setValue("channel_selection", self.channel_combo.currentText())
+        self.settings.setValue("auto_param_window", self.action_param_window_auto_open.isChecked())
         self.settings.setValue("auto_y_range", self.action_auto_y_range.isChecked())
         self.settings.setValue("multi_color_peak_sets", self.action_multi_color_peaksets.isChecked())
         self.settings.setValue("show_classification", self.action_show_classification.isChecked())

@@ -106,38 +106,38 @@ class TestSlice:
 class TestLine:
     def test_fields(self):
         x, y = np.arange(3), np.arange(3) * 2
-        line = Line(x, y, "sig", "#ff0000")
+        line = Line(x, y, 1, "sig")
         assert line.x is x
         assert line.y is y
+        assert line.channel == 1
         assert line.label == "sig"
-        assert line.color == "#ff0000"
 
     def test_is_frozen(self):
-        line = Line(np.zeros(1), np.zeros(1), "a", 0)
+        line = Line(np.zeros(1), np.zeros(1), 0, "a")
         with pytest.raises(dataclasses.FrozenInstanceError):
             line.label = "b"
 
 
 class TestPeakSet:
     def test_fields(self):
-        p = PeakSet(np.array([1, 2]), np.array([3, 4]), "pk", (255, 0, 0))
+        p = PeakSet(np.array([1, 2]), np.array([3, 4]), 1, "pk")
+        assert p.channel == 1
         assert p.label == "pk"
-        assert p.color == (255, 0, 0)
         np.testing.assert_array_equal(p.x, [1, 2])
         np.testing.assert_array_equal(p.y, [3, 4])
 
     def test_properties_default_empty(self):
-        p = PeakSet(np.zeros(1), np.zeros(1), "pk", 0)
+        p = PeakSet(np.zeros(1), np.zeros(1), 0, "pk")
         assert p.properties == {}
 
     def test_default_properties_not_shared_between_instances(self):
-        a = PeakSet(np.zeros(1), np.zeros(1), "a", 0)
-        b = PeakSet(np.zeros(1), np.zeros(1), "b", 0)
+        a = PeakSet(np.zeros(1), np.zeros(1), 0, "a")
+        b = PeakSet(np.zeros(1), np.zeros(1), 0, "b")
         a.properties["height"] = np.array([1.0])
         assert b.properties == {}
 
     def test_is_frozen(self):
-        p = PeakSet(np.zeros(1), np.zeros(1), "pk", 0)
+        p = PeakSet(np.zeros(1), np.zeros(1), 0, "pk")
         with pytest.raises(dataclasses.FrozenInstanceError):
             p.label = "other"
 
@@ -153,64 +153,59 @@ class TestAnalysisResult:
 
     def test_default_lists_not_shared(self, sl):
         a, b = AnalysisResult(sl), AnalysisResult(sl)
-        a.line(np.zeros(2), np.zeros(2), "x")
+        a.line(np.zeros(2), np.zeros(2), 0, "x")
         assert b.lines == []
 
     def test_line_appends_line(self, sl):
         r = AnalysisResult(sl)
         x, y = np.arange(3), np.arange(3)
-        r.line(x, y, "foo", color="#123456")
+        r.line(x, y, 2, "foo")
         assert len(r.lines) == 1
         line = r.lines[0]
         assert isinstance(line, Line)
         assert line.x is x and line.y is y
+        assert line.channel == 2
         assert line.label == "foo"
-        assert line.color == "#123456"
-
-    def test_line_default_color_is_zero(self, sl):
-        r = AnalysisResult(sl)
-        r.line(np.zeros(1), np.zeros(1), "foo")
-        assert r.lines[0].color == 0
 
     def test_line_returns_none(self, sl):
-        assert AnalysisResult(sl).line(np.zeros(1), np.zeros(1), "foo") is None
+        assert AnalysisResult(sl).line(np.zeros(1), np.zeros(1), 0, "foo") is None
 
     def test_multiple_lines_keep_order_and_allow_duplicate_labels(self, sl):
         r = AnalysisResult(sl)
-        r.line(np.zeros(1), np.zeros(1), "same")
-        r.line(np.ones(1), np.ones(1), "same")
+        r.line(np.zeros(1), np.zeros(1), 0, "same")
+        r.line(np.ones(1), np.ones(1), 0, "same")
         assert [l.label for l in r.lines] == ["same", "same"]
         assert r.lines[1].x[0] == 1
 
     def test_peaks_defaults(self, sl):
         r = AnalysisResult(sl)
-        r.peaks(np.array([1.0]), np.array([2.0]))
+        r.peaks(np.array([1.0]), np.array([2.0]), 0, "peaks")
         p = r.peak_sets[0]
         assert isinstance(p, PeakSet)
+        assert p.channel == 0
         assert p.label == "peaks"
-        assert p.color == "#bb0000"
         assert p.properties == {}
 
     def test_peaks_with_properties_and_custom_args(self, sl):
         r = AnalysisResult(sl)
         props = {"prominence": np.array([0.5, 0.7])}
-        r.peaks(np.array([1, 2]), np.array([3, 4]), props, label="mine", color=5)
+        r.peaks(np.array([1, 2]), np.array([3, 4]), 5, "mine", props)
         p = r.peak_sets[0]
         assert p.properties is props
+        assert p.channel == 5
         assert p.label == "mine"
-        assert p.color == 5
 
     def test_peaks_none_properties_become_empty_dict(self, sl):
         r = AnalysisResult(sl)
-        r.peaks(np.zeros(1), np.zeros(1), properties=None)
+        r.peaks(np.zeros(1), np.zeros(1), 0, "peaks", properties=None)
         assert r.peak_sets[0].properties == {}
 
     def test_peaks_returns_none(self, sl):
-        assert AnalysisResult(sl).peaks(np.zeros(1), np.zeros(1)) is None
+        assert AnalysisResult(sl).peaks(np.zeros(1), np.zeros(1), 0, "peaks") is None
 
     def test_peaks_do_not_touch_lines(self, sl):
         r = AnalysisResult(sl)
-        r.peaks(np.zeros(1), np.zeros(1))
+        r.peaks(np.zeros(1), np.zeros(1), 0, "peaks")
         assert r.lines == []
 
 
@@ -226,9 +221,9 @@ class TestLineFromSlice:
         r = AnalysisResult.line_from_slice(sl)
         assert [l.label for l in r.lines] == ["Channel 1", "Channel 2", "Channel 3"]
 
-    def test_color_is_zero_based_channel_index(self, sl):
+    def test_channel_is_zero_based_channel_index(self, sl):
         r = AnalysisResult.line_from_slice(sl)
-        assert [l.color for l in r.lines] == [0, 1, 2]
+        assert [l.channel for l in r.lines] == [0, 1, 2]
 
     def test_x_is_slice_time_and_y_is_channel_column(self, sl):
         r = AnalysisResult.line_from_slice(sl)
@@ -241,7 +236,7 @@ class TestLineFromSlice:
         r = AnalysisResult.line_from_slice(s)
         assert len(r.lines) == 1
         assert r.lines[0].label == "Channel 3"
-        assert r.lines[0].color == 2
+        assert r.lines[0].channel == 2
         np.testing.assert_array_equal(r.lines[0].y, data[:, 2])
 
     def test_channel_order_follows_channel_indices(self, time, data):
