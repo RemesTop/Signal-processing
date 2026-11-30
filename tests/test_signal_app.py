@@ -246,14 +246,21 @@ def test_jump_arrows_move_10_minutes_instantly(app_window, monkeypatch):
     app_window.jump_forward_btn.click()
     x_min, x_max = app_window.plot_widget.getViewBox().viewRange()[0]
     assert np.allclose([x_min, x_max], [600.0, 600.0 + app_window.visible_slice_seconds])
+    assert app_window.jump_input.placeholderText() == "10:00"
     assert not app_window.pan_timer.isActive()
     assert len(reloads) == 1
 
     app_window.jump_back_btn.click()
     x_min, x_max = app_window.plot_widget.getViewBox().viewRange()[0]
     assert np.allclose([x_min, x_max], [0.0, app_window.visible_slice_seconds])
+    assert app_window.jump_input.placeholderText() == "0:00"
     assert not app_window.pan_timer.isActive()
     assert len(reloads) == 2
+
+    app_window.jump_input.setText("5:00")
+    app_window.jump_forward_btn.click()
+    assert app_window.jump_input.text() == "5:00"
+    assert app_window.jump_input.placeholderText() == "10:00"
 
 
 def test_jump_within_loaded_slice_does_not_force_reload(app_window, monkeypatch):

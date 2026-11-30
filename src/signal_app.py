@@ -363,6 +363,7 @@ class SignalApp(QWidget):
         if abs(new_x_min - x_min) < 1e-9:
             return
         self._apply_view_x_range(new_x_min, new_x_min + span)
+        self.jump_input.setPlaceholderText(self._format_duration(new_x_min))
 
     def _reload_visible_slice(
         self,
