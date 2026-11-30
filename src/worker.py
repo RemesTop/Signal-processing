@@ -65,6 +65,13 @@ class Worker(QRunnable):
         if "progress_callback" in sig.parameters:
             self.kwargs["progress_callback"] = self.signals.progress
 
+    @staticmethod
+    def _safe_emit(signal, *args):
+        try:
+            signal.emit(*args)
+        except RuntimeError:
+            pass
+
     @Slot()
     def run(self):
         # Initialize the runner function with passed args and kwargs
@@ -73,8 +80,8 @@ class Worker(QRunnable):
         except:
             traceback.print_exc()
             exctype, value = sys.exc_info()[:2]
-            self.signals.error.emit((exctype, value, traceback.format_exc()))
+            self._safe_emit(self.signals.error, (exctype, value, traceback.format_exc()))
         else:
-            self.signals.result.emit(result)
+            self._safe_emit(self.signals.result, result)
         finally:
-            self.signals.finished.emit()
+            self._safe_emit(self.signals.finished)

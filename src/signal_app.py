@@ -58,8 +58,13 @@ class SignalApp(QWidget):
         self.setWindowTitle("Signal app")
         self.resize(1200, 700)
 
-        # Options are saved to settings.ini and persist when restarting the app
-        settings_file = Path(__file__).resolve().parent / "settings.ini"
+        # Options are saved to settings.ini next to the executable (or src/ when running from source)
+        settings_dir = (
+            Path(sys.executable).resolve().parent
+            if getattr(sys, "frozen", False)
+            else Path(__file__).resolve().parent
+        )
+        settings_file = settings_dir / "settings.ini"
         self.settings = QSettings(str(settings_file), QSettings.IniFormat)
 
         # Analysis functions that are run for each slice
@@ -141,13 +146,14 @@ class SignalApp(QWidget):
         self.run_from_time_action.triggered.connect(self.run_at_time)
         self.btn.setMenu(self.run_menu)
 
-        # 4. Edit Run button (opens the editor dialog)
+        # 4. Graph options button (toggles the editor dialog)
         self.edit_run_btn = QToolButton()
         self.edit_run_btn.setObjectName("editButton")
-        self.edit_run_btn.setText("Edit run")
+        self.edit_run_btn.setText("Graph options")
         self.edit_run_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        self.edit_run_btn.setToolTip("Open function and parameter editor")
-        self.edit_run_btn.clicked.connect(lambda: self.action_param_window.setChecked(True))
+        self.edit_run_btn.setToolTip("Open or close function and parameter editor")
+        self.edit_run_btn.setCheckable(True)
+        self.edit_run_btn.clicked.connect(self.action_param_window.toggle)
 
          # 5. Export suctions button (enabled once a signal has been analyzed)
         self.export_btn = QPushButton("Export suctions")
@@ -155,7 +161,7 @@ class SignalApp(QWidget):
         self.export_btn.setEnabled(False)
         self.export_btn.clicked.connect(self.export_suctions)
 
-        # 6. Graph jump navigation controls (hidden until a graph is displayed)
+        # 6. Graph jump navigation controls (disabled until a graph is displayed)
         self.jump_controls = QWidget()
         jump_layout = QHBoxLayout(self.jump_controls)
         jump_layout.setContentsMargins(0, 0, 0, 0)
@@ -184,10 +190,7 @@ class SignalApp(QWidget):
         jump_layout.addWidget(self.jump_input)
         jump_layout.addWidget(self.jump_back_btn)
         jump_layout.addWidget(self.jump_forward_btn)
-        jump_size_policy = self.jump_controls.sizePolicy()
-        jump_size_policy.setRetainSizeWhenHidden(True)
-        self.jump_controls.setSizePolicy(jump_size_policy)
-        self.jump_controls.setVisible(False)
+        self.jump_controls.setEnabled(False)
 
         # Plot widget
         self.plot_widget = pg.PlotWidget(axisItems={"bottom": TimeAxisItem(orientation="bottom")})
@@ -196,8 +199,12 @@ class SignalApp(QWidget):
         self.plot_widget.setLabel("left", "Reading")
         self.plot_widget.setTitle(" ")
         view_box: pg.ViewBox = self.plot_widget.getViewBox()
+        plot_item = self.plot_widget.getPlotItem()
         # Set grid opacity
-        self.plot_widget.getPlotItem().showGrid(x=True, y=True, alpha=0.3)
+        plot_item.showGrid(x=True, y=True, alpha=0.3)
+        # Remove Plot Options (Transforms/Downsample/Points) and Export from context menu
+        plot_item.ctrlMenu = None
+        plot_item.scene().contextMenu = None
         # State for slice-based loading and whole-file peak counting on large files
         self.loaded_range: tuple[float, float] | None = None
         self._analysis_request_id = 0
@@ -221,10 +228,6 @@ class SignalApp(QWidget):
         self._export_running = False
         self._export_worker = None
 
-        self._last_result: AnalysisResult | None = None
-        self._classification_items: list = []
-        self._export_running = False
-
         # Keep y-axis fixed while panning x; prefetch slices on large files
         view_box.setMouseEnabled(x=True, y=False)
         view_box.sigXRangeChanged.connect(self._on_x_range_changed)
@@ -234,16 +237,20 @@ class SignalApp(QWidget):
         top_layout.addWidget(self.file_input, 1)
         top_layout.addWidget(self.browse_btn)
         top_layout.addWidget(self.channel_combo)
-        top_layout.addWidget(self.btn)
         top_layout.addWidget(self.edit_run_btn)
-        top_layout.addWidget(self.export_btn)
-        top_layout.addSpacing(12)
-        top_layout.addWidget(self.jump_controls)
+        top_layout.addWidget(self.btn)
+
+        bottom_layout = QHBoxLayout()
+        bottom_layout.addWidget(self.jump_controls)
+        bottom_layout.addSpacing(12)
+        bottom_layout.addWidget(self.export_btn)
+        bottom_layout.addStretch(1)
 
         layout = QVBoxLayout(self)
         layout.setMenuBar(self.menu_bar)
         layout.addLayout(top_layout)
-        layout.addWidget(self.plot_widget)
+        layout.addWidget(self.plot_widget, 1)
+        layout.addLayout(bottom_layout)
 
         # Restore saved settings on startup
         self.load_settings()
@@ -361,6 +368,7 @@ class SignalApp(QWidget):
         if abs(new_x_min - x_min) < 1e-9:
             return
         self._apply_view_x_range(new_x_min, new_x_min + span)
+        self.jump_input.setPlaceholderText(self._format_duration(new_x_min))
 
     def _reload_visible_slice(
         self,
@@ -403,6 +411,13 @@ class SignalApp(QWidget):
             self.channel_combo.setCurrentText(str(saved_channel))
         else:
             self.channel_combo.setCurrentText("Both channels")
+
+        saved_auto_param_window = self.settings.value("auto_param_window", False)
+        if isinstance(saved_auto_param_window, bool):
+            auto_param_window = saved_auto_param_window
+        else:
+            auto_param_window = str(saved_auto_param_window).strip().lower() in ("true", "1", "yes")
+        self.action_param_window_auto_open.setChecked(auto_param_window)
 
         saved_auto_y_range = self.settings.value("auto_y_range", False)
         if isinstance(saved_auto_y_range, bool):
@@ -518,6 +533,7 @@ class SignalApp(QWidget):
         """
         self.settings.setValue("file_path", self.file_input.text())
         self.settings.setValue("channel_selection", self.channel_combo.currentText())
+        self.settings.setValue("auto_param_window", self.action_param_window_auto_open.isChecked())
         self.settings.setValue("auto_y_range", self.action_auto_y_range.isChecked())
         self.settings.setValue("multi_color_peak_sets", self.action_multi_color_peaksets.isChecked())
         self.settings.setValue("show_classification", self.action_show_classification.isChecked())
@@ -559,7 +575,11 @@ class SignalApp(QWidget):
                 self.plot_data()
 
     def closeEvent(self, event):
-        """Save settings on closing the application."""
+        """Save settings and cancel background work on closing the application."""
+        self.pan_timer.stop()
+        self._analysis_request_id += 1
+        self._invalidate_total_peak_count()
+        QThreadPool.globalInstance().clear()
         self.save_settings()
         super().closeEvent(event)
 
@@ -746,12 +766,22 @@ class SignalApp(QWidget):
                         analysis_counts[key] = initial_counts.get(key, 0)
                     analysis_counts[key] += len(peak_set.x)
                 if analysis_counts:
-                    self._peak_count_progress.emit(count_id, dict(analysis_counts), False)
+                    if count_id != self._peak_count_request_id:
+                        return count_id, None
+                    try:
+                        self._peak_count_progress.emit(count_id, dict(analysis_counts), False)
+                    except RuntimeError:
+                        return count_id, None
                 t = end
 
             all_counts.update(analysis_counts)
             if analysis_counts:
-                self._peak_count_progress.emit(count_id, dict(analysis_counts), True)
+                if count_id != self._peak_count_request_id:
+                    return count_id, None
+                try:
+                    self._peak_count_progress.emit(count_id, dict(analysis_counts), True)
+                except RuntimeError:
+                    return count_id, None
 
         return count_id, all_counts
 
@@ -916,7 +946,7 @@ class SignalApp(QWidget):
             self._set_export_enabled(True)
         if count_worker is not None:
             QThreadPool.globalInstance().start(count_worker)
-        self.jump_controls.setVisible(True)
+        self.jump_controls.setEnabled(True)
         self.btn.setEnabled(True)
 
         # Re-check in case the user panned further while the worker was running
@@ -1041,10 +1071,9 @@ class SignalApp(QWidget):
     
     def _on_param_window_toggled(self, enabled: bool):
         """Toggle the visibility of the function and parameter editor
-        and update the Edit run button."""
+        and update the Graph options button."""
         self.parameters_dialog.setVisible(enabled)
-        self.edit_run_btn.setText("Editor open" if enabled else "Edit run")
-        self.edit_run_btn.setDisabled(enabled)
+        self.edit_run_btn.setChecked(enabled)
     
     def _on_plot_auto_y_range_toggled(self, enabled: bool):
         """Toggle automatic y range fit for the plot and save it."""

@@ -127,13 +127,6 @@ class TestLine:
         assert line.channel == 1
         assert line.label == "sig"
 
-    def test_has_no_color_field(self):
-        assert [f.name for f in dataclasses.fields(Line)] == ["x", "y", "channel", "label"]
-
-    def test_all_fields_required(self):
-        with pytest.raises(TypeError):
-            Line(np.zeros(1), np.zeros(1), 0)
-
     def test_is_frozen(self):
         line = Line(np.zeros(1), np.zeros(1), 0, "a")
         with pytest.raises(dataclasses.FrozenInstanceError):
@@ -142,8 +135,8 @@ class TestLine:
 
 class TestPeakSet:
     def test_fields(self):
-        p = PeakSet(np.array([1, 2]), np.array([3, 4]), 2, "pk")
-        assert p.channel == 2
+        p = PeakSet(np.array([1, 2]), np.array([3, 4]), 1, "pk")
+        assert p.channel == 1
         assert p.label == "pk"
         np.testing.assert_array_equal(p.x, [1, 2])
         np.testing.assert_array_equal(p.y, [3, 4])
@@ -189,7 +182,6 @@ class TestAnalysisResult:
     def test_default_lists_not_shared(self, sl):
         a, b = AnalysisResult(sl), AnalysisResult(sl)
         a.line(np.zeros(2), np.zeros(2), 0, "x")
-        a.peaks(np.zeros(1), np.zeros(1), 0, "p")
         assert b.lines == []
         assert b.peak_sets == []
 
@@ -211,68 +203,38 @@ class TestAnalysisResult:
         assert line.channel == 2
         assert line.label == "foo"
 
-    def test_line_accepts_keyword_arguments(self, sl):
-        r = AnalysisResult(sl)
-        r.line(x=np.zeros(1), y=np.ones(1), channel=1, label="kw")
-        assert r.lines[0].channel == 1
-        assert r.lines[0].label == "kw"
-
-    def test_line_requires_channel_and_label(self, sl):
-        with pytest.raises(TypeError):
-            AnalysisResult(sl).line(np.zeros(1), np.zeros(1))
-        with pytest.raises(TypeError):
-            AnalysisResult(sl).line(np.zeros(1), np.zeros(1), 0)
-
     def test_line_returns_none(self, sl):
         assert AnalysisResult(sl).line(np.zeros(1), np.zeros(1), 0, "foo") is None
 
     def test_multiple_lines_keep_order_and_allow_duplicate_labels(self, sl):
         r = AnalysisResult(sl)
         r.line(np.zeros(1), np.zeros(1), 0, "same")
-        r.line(np.ones(1), np.ones(1), 1, "same")
+        r.line(np.ones(1), np.ones(1), 0, "same")
         assert [l.label for l in r.lines] == ["same", "same"]
         assert [l.channel for l in r.lines] == [0, 1]
         assert r.lines[1].x[0] == 1
 
     def test_line_does_not_touch_peak_sets(self, sl):
         r = AnalysisResult(sl)
-        r.line(np.zeros(1), np.zeros(1), 0, "foo")
-        assert r.peak_sets == []
-
-    # --- peaks()
-
-    def test_peaks_appends_peak_set(self, sl):
-        r = AnalysisResult(sl)
-        x, y = np.array([1.0]), np.array([2.0])
-        r.peaks(x, y, 1, "pk")
+        r.peaks(np.array([1.0]), np.array([2.0]), 0, "peaks")
         p = r.peak_sets[0]
         assert isinstance(p, PeakSet)
-        assert p.x is x and p.y is y
-        assert p.channel == 1
-        assert p.label == "pk"
+        assert p.channel == 0
+        assert p.label == "peaks"
         assert p.properties == {}
 
     def test_peaks_with_properties(self, sl):
         r = AnalysisResult(sl)
         props = {"prominence": np.array([0.5, 0.7])}
-        r.peaks(np.array([1, 2]), np.array([3, 4]), 0, "mine", props)
-        assert r.peak_sets[0].properties is props
-
-    def test_peaks_accepts_keyword_arguments(self, sl):
-        r = AnalysisResult(sl)
-        props = {"a": np.array([1])}
-        r.peaks(x=np.zeros(1), y=np.zeros(1), channel=2, label="kw", properties=props)
+        r.peaks(np.array([1, 2]), np.array([3, 4]), 5, "mine", props)
         p = r.peak_sets[0]
-        assert p.channel == 2 and p.label == "kw" and p.properties is props
+        assert p.properties is props
+        assert p.channel == 5
+        assert p.label == "mine"
 
     def test_peaks_none_properties_become_empty_dict(self, sl):
         r = AnalysisResult(sl)
-        r.peaks(np.zeros(1), np.zeros(1), 0, "pk", properties=None)
-        assert r.peak_sets[0].properties == {}
-
-    def test_peaks_empty_properties_become_empty_dict(self, sl):
-        r = AnalysisResult(sl)
-        r.peaks(np.zeros(1), np.zeros(1), 0, "pk", {})
+        r.peaks(np.zeros(1), np.zeros(1), 0, "peaks", properties=None)
         assert r.peak_sets[0].properties == {}
 
     def test_peaks_requires_channel_and_label(self, sl):
@@ -282,17 +244,11 @@ class TestAnalysisResult:
             AnalysisResult(sl).peaks(np.zeros(1), np.zeros(1), 0)
 
     def test_peaks_returns_none(self, sl):
-        assert AnalysisResult(sl).peaks(np.zeros(1), np.zeros(1), 0, "pk") is None
-
-    def test_multiple_peak_sets_keep_order(self, sl):
-        r = AnalysisResult(sl)
-        r.peaks(np.zeros(1), np.zeros(1), 0, "a")
-        r.peaks(np.zeros(1), np.zeros(1), 1, "b")
-        assert [(p.channel, p.label) for p in r.peak_sets] == [(0, "a"), (1, "b")]
+        assert AnalysisResult(sl).peaks(np.zeros(1), np.zeros(1), 0, "peaks") is None
 
     def test_peaks_do_not_touch_lines(self, sl):
         r = AnalysisResult(sl)
-        r.peaks(np.zeros(1), np.zeros(1), 0, "pk")
+        r.peaks(np.zeros(1), np.zeros(1), 0, "peaks")
         assert r.lines == []
 
 

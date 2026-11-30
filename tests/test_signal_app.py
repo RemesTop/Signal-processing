@@ -47,22 +47,43 @@ def _attach_fake_plot(window: SignalApp, total_duration: float = 3600.0, sample_
     )
 
 
-def test_jump_controls_hidden_until_graph_is_shown(app_window):
+def test_jump_controls_disabled_until_graph_is_shown(app_window):
     app_window.show()
     QApplication.processEvents()
-    assert app_window.jump_controls.isHidden()
-    assert not app_window.jump_controls.isVisible()
+    assert app_window.jump_controls.isVisible()
+    assert not app_window.jump_controls.isEnabled()
 
     run_geometry_before = app_window.btn.geometry()
     file_input_geometry_before = app_window.file_input.geometry()
 
     _attach_fake_plot(app_window, total_duration=1800.0)
     QApplication.processEvents()
-    assert not app_window.jump_controls.isHidden()
     assert app_window.jump_controls.isVisible()
+    assert app_window.jump_controls.isEnabled()
     assert app_window.btn.geometry() == run_geometry_before
     assert app_window.file_input.geometry() == file_input_geometry_before
-    assert app_window.jump_controls.x() >= app_window.btn.geometry().right() + 12
+    assert app_window.jump_controls.y() >= app_window.plot_widget.geometry().bottom()
+    assert app_window.export_btn.x() >= app_window.jump_controls.geometry().right() + 12
+
+
+def test_graph_options_button_position_and_toggle(app_window):
+    app_window.show()
+    QApplication.processEvents()
+
+    assert app_window.edit_run_btn.text() == "Graph options"
+    assert app_window.edit_run_btn.geometry().right() <= app_window.btn.geometry().left()
+    assert not app_window.parameters_dialog.isVisible()
+
+    app_window.edit_run_btn.click()
+    QApplication.processEvents()
+    assert app_window.parameters_dialog.isVisible()
+    assert app_window.edit_run_btn.isEnabled()
+    assert app_window.edit_run_btn.isChecked()
+
+    app_window.edit_run_btn.click()
+    QApplication.processEvents()
+    assert not app_window.parameters_dialog.isVisible()
+    assert not app_window.edit_run_btn.isChecked()
 
 
 def test_auto_y_range_setting_loads_saves_and_reaches_plot(app_window):
@@ -225,14 +246,21 @@ def test_jump_arrows_move_10_minutes_instantly(app_window, monkeypatch):
     app_window.jump_forward_btn.click()
     x_min, x_max = app_window.plot_widget.getViewBox().viewRange()[0]
     assert np.allclose([x_min, x_max], [600.0, 600.0 + app_window.visible_slice_seconds])
+    assert app_window.jump_input.placeholderText() == "10:00"
     assert not app_window.pan_timer.isActive()
     assert len(reloads) == 1
 
     app_window.jump_back_btn.click()
     x_min, x_max = app_window.plot_widget.getViewBox().viewRange()[0]
     assert np.allclose([x_min, x_max], [0.0, app_window.visible_slice_seconds])
+    assert app_window.jump_input.placeholderText() == "0:00"
     assert not app_window.pan_timer.isActive()
     assert len(reloads) == 2
+
+    app_window.jump_input.setText("5:00")
+    app_window.jump_forward_btn.click()
+    assert app_window.jump_input.text() == "5:00"
+    assert app_window.jump_input.placeholderText() == "10:00"
 
 
 def test_jump_within_loaded_slice_does_not_force_reload(app_window, monkeypatch):
@@ -398,5 +426,51 @@ def test_count_total_peaks_runs_per_function_across_chunks(app_window):
     assert cid_out == count_id
     assert totals == {("Raw", 0): 4}
     assert any(done and counts == {("Raw", 0): 4} for _, counts, done in progress_events)
+
+
+def test_reset_y_range_fits_offscreen_lines_and_peaks_when_zoomed(app_window):
+    app_window.show()
+    time = np.linspace(0.0, 240.0, 2401)
+    y_base = np.zeros_like(time)
+
+    res1 = AnalysisResult(Slice(time, y_base[:, None]))
+    res1.line(time, y_base, 0, "Processed")
+    plot_signal(
+        app_window.plot_widget,
+        res1,
+        x_limits=(0.0, 240.0),
+        max_x_range=240.0,
+        reset_x_range=True,
+        reset_y_range=True,
+    )
+
+    # Zoom to the right half so t < 120s is clipped out of view
+    view_box = app_window.plot_widget.getViewBox()
+    view_box.setXRange(125.0, 240.0, padding=0)
+    QApplication.processEvents()
+
+    # Re-plot with a line and peak whose extreme Y values lie outside the zoomed X window
+    y_new = np.full_like(time, 100.0)
+    y_new[time < 60.0] = 2000.0
+    y_new[(time >= 60.0) & (time < 90.0)] = -500.0
+    res2 = AnalysisResult(Slice(time, y_base[:, None]))
+    res2.line(time, y_base, 0, "Processed")
+    res2.line(time, y_new, 0, "Decimated SciPy")
+    res2.peaks(np.array([30.0, 180.0]), np.array([2100.0, 120.0]), 0, "Decimated SciPy")
+
+    plot_signal(
+        app_window.plot_widget,
+        res2,
+        x_limits=(0.0, 240.0),
+        max_x_range=240.0,
+        reset_x_range=False,
+        reset_y_range=True,
+    )
+
+    y_min, y_max = view_box.viewRange()[1]
+    assert y_min <= -500.0
+    assert y_max >= 2100.0
+    assert not view_box.autoRangeEnabled()[1]
+
 
 

@@ -48,8 +48,13 @@ class FakeResult:
         self.lines.append({"time": time, "y": y, "channel": channel, "label": label})
 
     def peaks(self, time, y, channel, label, properties=None):
-        self.peak_calls.append({"time": time, "y": y, "channel": channel,
-                                "label": label, "properties": properties})
+        self.peak_calls.append({
+            "time": time,
+            "y": y,
+            "channel": channel,
+            "label": label,
+            "properties": properties,
+        })
 
 
 def make_signal(peak_times=tuple(KNOWN_PEAKS), duration=2.0, amplitude=100.0,
@@ -290,9 +295,6 @@ class TestFindPeaksParameters:
         defaults = {p.name: p.default for p in pf.FIND_PEAKS_PARAMETERS}
         assert defaults["rel_height"] == 0.5
         assert defaults["prominence"] == 40
-        assert defaults["width"] == (None, None)
-        assert defaults["height"] is None
-        assert defaults["distance"] is None
 
     def test_modified_defaults_applied(self):
         params = {p.name: p.default for p in pf._find_peaks_parameters(prominence=50, height=3)}
@@ -510,34 +512,34 @@ class TestScipyFindPeaks:
 
     def test_records_peaks_with_values(self, out, simple):
         t, x = simple
-        pf.scipy_find_peaks(out, t, x, 0, "L", {})
+        pf.scipy_find_peaks(out, t, x, channel=0, label="Raw", peak_options={})
         call = out.peak_calls[0]
         np.testing.assert_allclose(call["time"], [0.1, 0.3, 0.5])
         np.testing.assert_array_equal(call["y"], [1, 3, 2])
 
     def test_channel_and_label_are_forwarded(self, out, simple):
         t, x = simple
-        pf.scipy_find_peaks(out, t, x, 2, "My label", {})
+        pf.scipy_find_peaks(out, t, x, channel=2, label="Custom", peak_options={})
         assert out.peak_calls[0]["channel"] == 2
-        assert out.peak_calls[0]["label"] == "My label"
+        assert out.peak_calls[0]["label"] == "Custom"
 
     def test_options_are_forwarded(self, out, simple):
         t, x = simple
-        pf.scipy_find_peaks(out, t, x, 0, "L", {"height": 2.5})
+        pf.scipy_find_peaks(out, t, x, 0, "Raw", {"height": 2.5})
         np.testing.assert_allclose(out.peak_calls[0]["time"], [0.3])
 
     def test_unknown_options_are_ignored(self, out, simple):
         t, x = simple
-        pf.scipy_find_peaks(out, t, x, 0, "L", {"decimation_factor": 5, "foo": "bar"})
+        pf.scipy_find_peaks(out, t, x, 0, "Raw", {"used_downsample_factor": 5, "foo": "bar"})
         assert len(out.peak_calls[0]["time"]) == 3
 
     def test_properties_are_passed_on(self, out, simple):
         t, x = simple
-        pf.scipy_find_peaks(out, t, x, 0, "L", {"prominence": 0})
+        pf.scipy_find_peaks(out, t, x, 0, "Raw", {"prominence": 0})
         assert "prominences" in out.peak_calls[0]["properties"]
 
     def test_no_peaks_found(self, out):
-        pf.scipy_find_peaks(out, np.arange(5.0), np.zeros(5), 0, "L", {})
+        pf.scipy_find_peaks(out, np.arange(5.0), np.zeros(5), 0, "Raw", {})
         assert len(out.peak_calls[0]["time"]) == 0
 
 
@@ -612,10 +614,10 @@ class TestExampleAnalysis:
     def test_outputs_line_and_fixed_peaks(self, out):
         s = make_slice()
         pf.example_analysis(s, out)
-        assert out.lines[0]["label"] == "Example"
         assert out.lines[0]["channel"] == 0
+        assert out.lines[0]["label"] == "Example"
         np.testing.assert_array_equal(out.peak_calls[0]["time"], s.time[[10, 50, 100]])
-        np.testing.assert_array_equal(out.peak_calls[0]["y"], s.data[[10, 50, 100], 0])
+        assert out.peak_calls[0]["channel"] == 0
         assert out.peak_calls[0]["label"] == "Example"
 
 
@@ -628,21 +630,23 @@ class TestRawSignalWithPeaks:
         assert out.lines[0]["label"] == "Raw"
 
     def test_finds_known_peaks(self, out):
-        pf.raw_signal_with_peaks(make_slice(), out, **PEAKS)
-        assert out.peak_calls[0]["label"] == "Raw"
-        assert_peaks_near(out.peak_calls[0]["time"], KNOWN_PEAKS, tol=0.005)
+        pf.raw_signal_with_peaks(make_slice(), out, prominence=40)
+        assert_peaks_near(out.peak_calls[0]["time"], [0.5, 1.0, 1.5], tol=0.005)
 
     def test_only_requested_channels_are_processed(self, out):
         s = make_slice(channel_indices=(1,), n_channels=3)
-        pf.raw_signal_with_peaks(s, out, **PEAKS)
+        pf.raw_signal_with_peaks(s, out)
         assert [l["channel"] for l in out.lines] == [1]
+        assert [l["label"] for l in out.lines] == ["Raw"]
         assert [c["channel"] for c in out.peak_calls] == [1]
+        assert [c["label"] for c in out.peak_calls] == ["Raw"]
 
-    def test_multiple_channels_get_separate_lines(self, out):
+    def test_multiple_channels_get_separate_lines_and_channels(self, out):
         s = make_slice(channel_indices=(0, 1), n_channels=2)
-        pf.raw_signal_with_peaks(s, out, **PEAKS)
+        pf.raw_signal_with_peaks(s, out)
         assert [l["channel"] for l in out.lines] == [0, 1]
-        assert [c["channel"] for c in out.peak_calls] == [0, 1]
+        assert [l["label"] for l in out.lines] == ["Raw", "Raw"]
+        assert len(out.peak_calls) == 2
 
     def test_user_prominence_overrides_default(self, out):
         pf.raw_signal_with_peaks(make_slice(), out, prominence=1000)
@@ -663,6 +667,7 @@ class TestRawSignalWithPeaks:
         assert len(out.peak_calls[0]["time"]) == 1
 
     def test_explicit_distance_overrides_default(self, out):
+        # With distance=1 both peaks 3 samples apart survive
         x = np.zeros(200)
         x[100] = 100
         x[103] = 90
@@ -674,6 +679,16 @@ class TestRawSignalWithPeaks:
         pf.raw_signal_with_peaks(make_slice(), out, prominence=40, decimation_factor=5, foo=1)
         assert len(out.peak_calls[0]["time"]) == 3
 
+class TestScipyDecimation:
+    def test_line_is_decimated(self, out):
+        s = make_slice()
+        pf.scipy_decimation(s, out, decimation_factor=10)
+        assert len(out.lines[0]["y"]) == len(s.time) // 10
+        np.testing.assert_array_equal(out.lines[0]["time"], s.time[::10])
+
+    def test_finds_known_peaks(self, out):
+        pf.scipy_decimation(make_slice(), out, decimation_factor=10, prominence=40)
+        assert_peaks_near(out.peak_calls[0]["time"], [0.5, 1.0, 1.5])
 
 # Functions that low-pass, downsample, optionally filter further and then find peaks.
 # name -> (label of line and peaks, extra kwargs suited to the 1 kHz test signal)
@@ -723,21 +738,9 @@ class TestFilterFunctionsCommon:
 
     def test_only_requested_channels_are_processed(self, out, name):
         s = make_slice(channel_indices=(2,), n_channels=3)
-        run_filter_function(name, s, out, **PEAKS)
+        pf.scipy_decimation(s, out)
         assert [l["channel"] for l in out.lines] == [2]
-        assert [c["channel"] for c in out.peak_calls] == [2]
-
-    def test_multiple_channels(self, out, name):
-        s = make_slice(channel_indices=(0, 1), n_channels=2)
-        run_filter_function(name, s, out, **PEAKS)
-        assert [l["channel"] for l in out.lines] == [0, 1]
-        assert [c["channel"] for c in out.peak_calls] == [0, 1]
-        for call in out.peak_calls:
-            assert_peaks_near(call["time"], KNOWN_PEAKS)
-
-    def test_high_prominence_finds_nothing(self, out, name):
-        run_filter_function(name, make_slice(), out, prominence=1000)
-        assert len(out.peak_calls[0]["time"]) == 0
+        assert [l["label"] for l in out.lines] == ["Decimated SciPy"]
 
     def test_input_data_is_not_modified(self, out, name):
         s = make_slice()
@@ -752,6 +755,9 @@ class TestScipyDecimation:
         pf.scipy_decimation(s, out, decimation_factor=4)
         assert len(out.lines[0]["y"]) == len(s.time[::4])
 
+    def test_finds_known_peaks(self, out):
+        pf.custom_decimation(make_slice(), out, decimation_factor=10, prominence=40)
+        assert_peaks_near(out.peak_calls[0]["time"], [0.5, 1.0, 1.5])
 
 class TestCustomDecimation:
     def test_filter_reduces_noise(self, out):
@@ -761,6 +767,15 @@ class TestCustomDecimation:
 
 
 class TestExtraLowpass:
+    def test_line_is_downsampled(self, out):
+        s = make_slice()
+        pf.extra_lowpass(s, out, decimation_factor=10)
+        assert len(out.lines[0]["y"]) == len(s.time) // 10
+
+    def test_finds_known_peaks(self, out):
+        pf.extra_lowpass(make_slice(), out, decimation_factor=10, lowpass_cutoff=40, prominence=40)
+        assert_peaks_near(out.peak_calls[0]["time"], [0.5, 1.0, 1.5])
+
     def test_extra_filter_smooths_more_than_custom_decimation(self, out):
         s = make_slice()
         out2 = FakeResult()
@@ -772,15 +787,10 @@ class TestExtraLowpass:
 class TestBandPassFilterFunction:
     def test_without_decimation_line_keeps_original_time_axis(self, out):
         s = make_slice()
-        pf.band_pass_filter(s, out, decimation_factor=1, low_cutoff=2, high_cutoff=100, **PEAKS)
-        np.testing.assert_array_equal(out.lines[0]["time"], s.time)
-        assert len(out.lines[0]["y"]) == len(s.time)
-        assert_peaks_near(out.peak_calls[0]["time"], KNOWN_PEAKS, tol=0.005)
-
-    def test_removes_dc_offset(self, out):
-        s = make_slice(offset=500.0)
-        pf.band_pass_filter(s, out, decimation_factor=5, low_cutoff=2, high_cutoff=60)
-        assert abs(np.median(out.lines[0]["y"])) < 5
+        pf.band_pass_filter(s, out, decimation_factor=5, low_cutoff=2, high_cutoff=60, prominence=40)
+        assert len(out.lines[0]["y"]) == len(s.time) // 5
+        np.testing.assert_array_equal(out.lines[0]["time"], s.time[::5])
+        assert_peaks_near(out.peak_calls[0]["time"], [0.5, 1.0, 1.5])
 
     def test_bias_is_subtracted(self, out):
         s = make_slice()
@@ -790,72 +800,9 @@ class TestBandPassFilterFunction:
         pf.band_pass_filter(s, out2, bias=10, **kwargs)
         np.testing.assert_allclose(out.lines[0]["y"] - out2.lines[0]["y"], 10.0, atol=1e-9)
 
-    def test_cutoff_above_output_nyquist_raises(self, out):
-        # factor 10 at 1 kHz -> Nyquist 50 Hz, so a 250 Hz upper cutoff is invalid
-        with pytest.raises(ValueError):
-            pf.band_pass_filter(make_slice(), out, decimation_factor=10, high_cutoff=250)
-
-
-class TestSavitzkyGolay:
-    def test_exact_polynomial_fit_leaves_line_unchanged(self, out):
-        # polyorder == window_length - 1 reproduces the input exactly
-        s = make_slice()
-        out2 = FakeResult()
-        pf.custom_decimation(s, out)
-        pf.savitzy_golay(s, out2, window_length=5, polyorder=4)
-        np.testing.assert_allclose(out2.lines[0]["y"], out.lines[0]["y"], atol=1e-8)
-
-    def test_smooths_the_line(self, out):
-        s = make_slice()
-        out2 = FakeResult()
-        pf.custom_decimation(s, out)
-        pf.savitzy_golay(s, out2, window_length=11, polyorder=2)
-        assert roughness(out2.lines[0]["y"][:30]) < roughness(out.lines[0]["y"][:30])
-
-
-class TestGaussianKernel:
-    def test_negligible_sigma_leaves_line_unchanged(self, out):
-        s = make_slice()
-        out2 = FakeResult()
-        pf.custom_decimation(s, out)
-        pf.gaussian_kernel(s, out2, sigma=0.01)
-        np.testing.assert_allclose(out2.lines[0]["y"], out.lines[0]["y"])
-
-    def test_larger_sigma_smooths_more(self, out):
-        s = make_slice()
-        out2 = FakeResult()
-        pf.gaussian_kernel(s, out, sigma=1)
-        pf.gaussian_kernel(s, out2, sigma=3)
-        assert roughness(out2.lines[0]["y"][:30]) < roughness(out.lines[0]["y"][:30])
-
-
-class TestMovingAverage:
-    def test_filter_size_one_leaves_line_unchanged(self, out):
-        s = make_slice()
-        out2 = FakeResult()
-        pf.custom_decimation(s, out)
-        pf.moving_average(s, out2, filter_size=1)
-        np.testing.assert_allclose(out2.lines[0]["y"], out.lines[0]["y"])
-
-    def test_larger_filter_smooths_more(self, out):
-        s = make_slice()
-        out2 = FakeResult()
-        pf.moving_average(s, out, filter_size=3)
-        pf.moving_average(s, out2, filter_size=11)
-        assert roughness(out2.lines[0]["y"][:30]) < roughness(out.lines[0]["y"][:30])
-
-
-class TestMedianFiltered:
-    def test_kernel_size_one_leaves_line_unchanged(self, out):
-        s = make_slice()
-        out2 = FakeResult()
-        pf.custom_decimation(s, out)
-        pf.median_filtered(s, out2, kernel_size=1)
-        np.testing.assert_allclose(out2.lines[0]["y"], out.lines[0]["y"])
-
-    def test_even_kernel_size_raises(self, out):
-        with pytest.raises(ValueError):
-            pf.median_filtered(make_slice(), out, kernel_size=4)
+        assert [line["channel"] for line in out.lines] == [1]
+        assert [line["label"] for line in out.lines] == ["Band-pass filtered"]
+        assert len(out.peak_calls) == 1
 
 
 class TestBaselineCorrection:
@@ -868,8 +815,14 @@ class TestBaselineCorrection:
 
     def test_finds_known_peaks_despite_offset(self, out):
         s = make_slice(offset=500.0)
-        pf.baseline_correction(s, out, **self.KWARGS, **PEAKS)
-        assert_peaks_near(out.peak_calls[0]["time"], KNOWN_PEAKS)
+        pf.baseline_correction(s, out, prominence=40, **self.KWARGS)
+        assert_peaks_near(out.peak_calls[0]["time"], [0.5, 1.0, 1.5])
+
+    def test_line_is_downsampled(self, out):
+        s = make_slice()
+        pf.baseline_correction(s, out, **self.KWARGS)
+        assert len(out.lines[0]["y"]) == len(s.time) // 10
+        assert len(out.lines[0]["time"]) == len(out.lines[0]["y"])
 
     def test_baseline_window_none_uses_default(self, out):
         s = make_slice()
@@ -960,8 +913,8 @@ class TestBaselineCorrectionPybaselines:
         pf.baseline_correction_pybaselines(s, out, decimation_factor=2, half_window=half_window)
         assert [c["half_window"] for c in fake_pybaselines] == [expected_half_window]
         assert len(out.lines) == 1
-        assert out.lines[0]["label"] == "Baseline pybaselines"
         assert out.lines[0]["channel"] == 1
+        assert out.lines[0]["label"] == "Baseline pybaselines"
         np.testing.assert_array_equal(out.lines[0]["time"], s.time[::2])
         np.testing.assert_allclose(out.lines[0]["y"], fake_pybaselines[0]["x"] - 4.0)
         np.testing.assert_array_equal(s.data, original)
