@@ -16,7 +16,7 @@ import math
 from pathlib import Path
 
 # Constants for suction detection
-DEFAULT_MAX_GAP = 10.0
+DEFAULT_MAX_GAP = 60.0
 DEFAULT_TOP_N = 3
 
 #  Suction data class
