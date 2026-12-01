@@ -27,11 +27,12 @@ After running the signal analysis, the graph will display the signal in a time-a
 
 Next, you can examine and edit the results:
 
-1. If necessary, edit the peak finding setting in "Graph options".
+1. Hover over the peaks to see their heights, widths, and other information.
+2. If necessary, edit the peak finding setting in "Graph options".
    - See [Editing the signal processing and peak finding](#editing-the-signal-processing-and-peak-finding).
-2. Classify the peaks by amplitude by checking View > "Show amplitude classes by suction".
+3. Classify the peaks by amplitude by checking View > "Show amplitude classes by suction".
    - Peaks in each suction are automatically classified into "low", "middle", and "high" categories by amplitude.
-3. Finally, you can export info on the suctions and found peaks by clicking "Export suctions" at the bottom of the window.
+4. Finally, you can export info on the suctions and found peaks by clicking "Export suctions" at the bottom of the window.
 
 ### Large file handling
 
@@ -39,18 +40,69 @@ Very large recordings are not loaded into memory all at once. Instead, the app r
 
 ### Editing the signal processing and peak finding
 
-Click the "Graph options" button to edit the parameters that are used in signal processing and peak finding. The values of the parameters can be `None` for no value or the default value, simple numerical values, calculations, or a tuple like `(10, None)` or `(-5, 5)` for the parameters that support that. Click "Apply" to re-process the current signal and update the graph. Doing that will also save the selected functions and the parameters so they persist after closing the app.
+Click the "Graph options" button to edit the options and parameters that are used in signal processing and peak finding. The values of most parameters can be `None` for no value, the default value, or a simple numerical value or calculation. Click "Apply" to re-process the current signal and update the graph. Doing that will also save the selected functions and the parameters so they persist after closing the app.
 
-**Parameters:**
+For most of the parameters with "peak" in their name, the values can be as follows:
+- `None` for no filtering.
+- `(None, None)` for no filtering but inclusion in the peak tooltip.
+- A single number for a minimum.
+- An open range for a minimum or maximum, e.g. `(None, 100)` means less than 100.
+- A closed range for a minimum and maximum, e.g. `(100, 200)` means between 100 and 200.
+
+**Editable options:**
+
+This section explains the editable parameters that control general plotting and the main signal analysis function, called "Processed".
+
+General:
+
 - Length of visible slice
   - Defines the longest slice of a signal that is shown at once.
   - A lower value can improve the speed of the signal processing.
 - Remove invisible points
   - Improves performance significantly by only showing as many points on the graph as are visible at the current resolution and zoom.
+
+Signal analysis:
+
 - Decimation factor
   - A decimation of 10 keeps only one in every ten points of the signal for analysis and displaying, improving the speed of the signal processing.
   - Too high of a value can lower the peaks and make peak detection worse.
   - A decimation of 1 keeps each sample of the signal.
+- Peak height
+  - Filter peaks by the signal reading (Y-axis value) at the peak.
+- Peak threshold
+  - Filter peaks by the vertical distance of the peak to neighboring samples.
+- Peak distance
+  - Filter peaks by the horizontal distance between peaks.
+  - Only supports `None` and single numerical values.
+- Peak prominence
+  - Filter peaks by their height from the lowest contour line.
+- Peak width
+  - Filter peaks by their width.
+- Peak wlen
+  - Window length for prominence calculation. Low value speeds up calculation.
+  - Only used when peak prominence is specified.
+- Peak rel. height
+  - Relative height of a peak where the width is calculated (0-1, zero is top, one is bottom).
+  - Only used when peak width is specified.
+- Peak plateau size
+  - Filter peaks by the size of the flat tops of peaks.
+- Width/height ratio
+  - Filter peaks by their width-to-height ratio.
+  - Requires width and height to not be `None`.
+  - Also supports the range syntax.
+- Use a Savitzky-Golay filter after decimation?
+  - Whether to use a smoothing filter in the processing, `True` or `False`.
+- Window length
+  - The smoothing filter window length used if the Savitzky-Golay filter is enabled.
+- Polyorder
+  - The order of the polynomial used to fit the samples if the Savitzky-Golay filter is enabled.
+- Block size
+  - The size of the blocks that baseline correction processes the data with.
+- Window size
+  - The size of the window that is used for baseline correction. Should be larger than the width of any peaks.
+- Bias
+  - Optional value to shift the data vertically by.
+
 
 Clicking "Show advanced function options" shows a list for selecting different signal processing functions. "Raw signal with peaks" does no processing to the data. "Processed" is the main function that should be used for general use. Other functions can be used for testing.
 
