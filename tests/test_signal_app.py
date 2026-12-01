@@ -5,6 +5,8 @@ pytest tests/test_signal_app.py
 Last modified: 1.12.2026
 """
 import os
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -14,9 +16,23 @@ import pytest
 from PySide6.QtCore import QSettings, QThreadPool
 from PySide6.QtWidgets import QApplication, QMessageBox, QInputDialog, QToolButton
 
-from signal_app import SignalApp
+from signal_app import SignalApp, _resource_path
 from signal_classes import AnalysisResult, Slice
 from visualize_data import MULTI_PEAKSET_COLORS, plot_signal
+
+
+def test_resource_path_uses_source_directory_when_not_frozen(monkeypatch):
+    monkeypatch.delattr(sys, "_MEIPASS", raising=False)
+
+    assert _resource_path("style.qss") == (
+        Path(__file__).resolve().parents[1] / "src" / "style.qss"
+    )
+
+
+def test_resource_path_uses_pyinstaller_bundle_directory(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+
+    assert _resource_path("style.qss") == tmp_path / "style.qss"
 
 
 @pytest.fixture

@@ -50,7 +50,7 @@ class SignalApp(QWidget):
         super().__init__()
         # Initialize stylesheet
         try:
-            stylesheet_path = Path(__file__).resolve().with_name("style.qss")
+            stylesheet_path = _resource_path("style.qss")
             self.setStyleSheet(stylesheet_path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             print(f"Stylesheet file {stylesheet_path} not found")
@@ -1239,6 +1239,13 @@ class SignalApp(QWidget):
         self._set_export_enabled(self._has_loaded_signal())
         if self._has_loaded_signal():
             self._update_plot_title()
+
+
+def _resource_path(filename: str) -> Path:
+    bundle_dir = getattr(sys, "_MEIPASS", None)
+    if bundle_dir is not None:
+        return Path(bundle_dir) / filename
+    return Path(__file__).resolve().with_name(filename)
 
 
 def main():
