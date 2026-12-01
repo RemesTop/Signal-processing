@@ -1,3 +1,9 @@
+"""
+WRITTEN BY ARTICIAL INTELLIGENCE (AI) - CLAUDE SONNET 5.5
+Tests for the classifier. To test the classifier, run the following command in the terminal:
+pytest tests/test_signal_app.py
+Last modified: 1.12.2026
+"""
 import os
 from types import SimpleNamespace
 
